@@ -15,7 +15,16 @@ pub struct Stream {
 
 #[derive(Default)]
 struct Queue {
-    jobs: VecDeque<String>,
+    jobs: VecDeque<(String, u8)>,
+}
+
+/// yt-dlp format selectors for the quality setting (0 = high, 1 = standard, 2 = low).
+fn format_for(quality: u8) -> &'static str {
+    match quality {
+        1 => "bestaudio[abr<=130]/bestaudio/best",
+        2 => "worstaudio/bestaudio/best",
+        _ => "bestaudio/best",
+    }
 }
 
 pub struct Resolver {
@@ -30,7 +39,7 @@ impl Resolver {
             std::thread::Builder::new()
                 .name(format!("resolver-{n}"))
                 .spawn(move || loop {
-                    let video_id = {
+                    let (video_id, quality) = {
                         let (lock, cv) = &*queue;
                         let mut q = lock.lock().unwrap();
                         loop {
@@ -40,8 +49,8 @@ impl Resolver {
                             q = cv.wait(q).unwrap();
                         }
                     };
-                    let result = resolve(&video_id, n);
-                    post(UiMsg::Resolved { video_id, result });
+                    let result = resolve(&video_id, quality, n);
+                    post(UiMsg::Resolved { video_id, quality, result });
                 })
                 .expect("spawn resolver");
         }
@@ -49,22 +58,23 @@ impl Resolver {
     }
 
     /// `urgent` jobs jump the queue (the track the user wants to hear now).
-    pub fn request(&self, video_id: &str, urgent: bool) {
+    pub fn request(&self, video_id: &str, quality: u8, urgent: bool) {
         let (lock, cv) = &*self.queue;
         let mut q = lock.lock().unwrap();
-        q.jobs.retain(|j| j != video_id);
+        let job = (video_id.to_string(), quality);
+        q.jobs.retain(|j| *j != job);
         if urgent {
-            q.jobs.push_front(video_id.to_string());
+            q.jobs.push_front(job);
         } else {
-            q.jobs.push_back(video_id.to_string());
+            q.jobs.push_back(job);
         }
         cv.notify_one();
     }
 }
 
-fn run_ytdlp(video_id: &str, cookies: Option<&std::path::Path>) -> Result<Stream, String> {
+fn run_ytdlp(video_id: &str, quality: u8, cookies: Option<&std::path::Path>) -> Result<Stream, String> {
     let mut cmd = Command::new(ytdlp_path());
-    cmd.args(["--ignore-config", "--no-warnings", "--no-playlist", "-f", "bestaudio/best"]);
+    cmd.args(["--ignore-config", "--no-warnings", "--no-playlist", "-f", format_for(quality)]);
     cmd.args(["--print", "urls", "--print", "%(http_headers.User-Agent)s"]);
     if let Some(c) = cookies {
         cmd.arg("--cookies").arg(c);
@@ -87,14 +97,14 @@ fn run_ytdlp(video_id: &str, cookies: Option<&std::path::Path>) -> Result<Stream
     }
 }
 
-fn resolve(video_id: &str, worker: usize) -> Result<Stream, String> {
+fn resolve(video_id: &str, quality: u8, worker: usize) -> Result<Stream, String> {
     // yt-dlp rewrites the cookie file on exit, so every worker uses its own copy
     // to avoid concurrent writes corrupting the saved login.
     let src = cookie_path();
     if src.exists() {
         let copy = config_dir().join(format!("cookies-resolver-{worker}.txt"));
         if std::fs::copy(&src, &copy).is_ok() {
-            let r = run_ytdlp(video_id, Some(&copy));
+            let r = run_ytdlp(video_id, quality, Some(&copy));
             let _ = std::fs::remove_file(&copy);
             if r.is_ok() {
                 return r;
@@ -102,5 +112,5 @@ fn resolve(video_id: &str, worker: usize) -> Result<Stream, String> {
         }
     }
     // Fall back to an anonymous request (works for most public tracks).
-    run_ytdlp(video_id, None)
+    run_ytdlp(video_id, quality, None)
 }

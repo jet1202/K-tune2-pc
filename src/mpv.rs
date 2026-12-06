@@ -27,6 +27,14 @@ struct RawEventProperty {
 }
 
 #[repr(C)]
+struct RawLogMessage {
+    prefix: *const c_char,
+    level: *const c_char,
+    text: *const c_char,
+    log_level: c_int,
+}
+
+#[repr(C)]
 struct RawEventEndFile {
     reason: c_int,
     error: c_int,
@@ -48,6 +56,8 @@ pub enum Event {
     /// reason: 0=eof 2=stop 3=quit 4=error 5=redirect
     EndFile { reason: i32 },
     Property { id: u64, value: PropValue },
+    /// Log message (only after `request_log_messages`).
+    Log { prefix: String, text: String },
     Other,
 }
 
@@ -62,6 +72,9 @@ struct Api {
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     wait_event: unsafe extern "C" fn(Handle, c_double) -> *mut RawEvent,
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
+    get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
+    free: unsafe extern "C" fn(*mut c_void),
+    request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
     // Keep the library alive as long as the function pointers are used.
     _lib: Library,
 }
@@ -142,6 +155,9 @@ impl Mpv {
                 observe_property: sym!(lib, "mpv_observe_property"),
                 wait_event: sym!(lib, "mpv_wait_event"),
                 error_string: sym!(lib, "mpv_error_string"),
+                get_property_string: sym!(lib, "mpv_get_property_string"),
+                free: sym!(lib, "mpv_free"),
+                request_log_messages: sym!(lib, "mpv_request_log_messages"),
                 _lib: lib,
             }
         };
@@ -194,6 +210,26 @@ impl Mpv {
         self.check(r, name)
     }
 
+    pub fn get_property_string(&self, name: &str) -> Option<String> {
+        let n = cstr(name);
+        unsafe {
+            let p = (self.api.get_property_string)(self.h, n.as_ptr());
+            if p.is_null() {
+                return None;
+            }
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (self.api.free)(p as *mut c_void);
+            Some(s)
+        }
+    }
+
+    /// Receive log messages of at least `level` ("error", "warn", "info", …) as events.
+    pub fn request_log_messages(&self, level: &str) -> Result<(), String> {
+        let l = cstr(level);
+        let r = unsafe { (self.api.request_log_messages)(self.h, l.as_ptr()) };
+        self.check(r, "request_log_messages")
+    }
+
     pub fn observe(&self, id: u64, name: &str, format: c_int) -> Result<(), String> {
         let n = cstr(name);
         let r = unsafe { (self.api.observe_property)(self.h, id, n.as_ptr(), format) };
@@ -207,6 +243,11 @@ impl Mpv {
             Some(match ev.event_id {
                 0 => return None,
                 1 => Event::Shutdown,
+                2 => {
+                    let m = &*(ev.data as *const RawLogMessage);
+                    let s = |p: *const c_char| if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().trim_end().to_string() };
+                    Event::Log { prefix: s(m.prefix), text: s(m.text) }
+                }
                 6 => Event::StartFile,
                 8 => Event::FileLoaded,
                 7 => {

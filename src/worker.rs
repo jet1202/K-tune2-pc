@@ -1,9 +1,10 @@
 //! Background API thread: login, library, playlists and search.
 
-use crate::auth::{config_dir, cookie_path, CookieJar};
+use crate::auth::{config_dir, CookieJar};
+use crate::store::{account_cookie_path, new_id, Account, Accounts};
 use crate::resolver::Stream;
 use crate::thumbs::ThumbTarget;
-use crate::ytm::{Client, Playlist, Track};
+use crate::ytm::{Client, HomeShelf, Playlist, PlaylistPage, Track};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,10 +15,15 @@ pub enum ApiCmd {
     Init,
     LoginCookie(String),
     LoginBrowser(String),
-    Logout,
+    SwitchAccount(String),
+    RemoveAccount(String),
     LoadLibrary,
-    LoadPlaylist { req: u64, browse_id: String, title: String },
+    LoadHome,
+    LoadPlaylist { req: u64, browse_id: String },
     Search { req: u64, query: String },
+    Radio { seed: u64, video_id: String },
+    Lyrics(String),
+    Loudness(String),
 }
 
 pub enum MpvMsg {
@@ -31,18 +37,34 @@ pub enum MpvMsg {
     EndFile(i32),
 }
 
+#[derive(Clone, Debug)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+    pub likes: String,
+    pub time: String,
+}
+
 pub enum UiMsg {
-    NeedLogin(String),
-    LoggedIn(String),
+    NeedLogin { msg: String, accounts: Accounts },
+    /// Adding an account failed (the current session, if any, stays active).
+    LoginFailed(String),
+    LoggedIn { name: String, accounts: Accounts },
     Busy(bool),
     Status(String),
     Toast(String),
     Library(Vec<Playlist>),
-    Tracks { req: u64, title: String, subtitle: String, tracks: Vec<Track> },
-    TracksError { req: u64, msg: String },
-    Thumb { target: ThumbTarget, buf: SharedPixelBuffer<Rgba8Pixel> },
+    Home(Vec<HomeShelf>),
+    Page { req: u64, browse_id: String, page: PlaylistPage },
+    PageError { req: u64, msg: String },
+    Results { req: u64, tracks: Vec<Track> },
+    Radio { seed: u64, tracks: Vec<Track> },
+    Lyrics { video_id: String, lyrics: Option<(String, String)> },
+    Loudness { video_id: String, db: Option<f64> },
+    Comments { video_id: String, result: Result<Vec<Comment>, String> },
+    Thumb { target: ThumbTarget, url: String, buf: SharedPixelBuffer<Rgba8Pixel> },
     ThumbSkipped(ThumbTarget),
-    Resolved { video_id: String, result: Result<Stream, String> },
+    Resolved { video_id: String, quality: u8, result: Result<Stream, String> },
     Mpv(MpvMsg),
 }
 
@@ -108,99 +130,268 @@ fn import_from_browser(browser: &str) -> Result<CookieJar, String> {
     Ok(jar)
 }
 
+fn short_count(n: u64) -> String {
+    match n {
+        0 => String::new(),
+        1..=9_999 => n.to_string(),
+        10_000..=99_999_999 => format!("{:.1}万", n as f64 / 10_000.0).replace(".0万", "万"),
+        _ => format!("{:.1}億", n as f64 / 100_000_000.0).replace(".0億", "億"),
+    }
+}
+
+/// Top comments of a video, through yt-dlp (InnerTube's comment API changes often).
+pub fn spawn_comments(video_id: String, post: Poster) {
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(ytdlp_path());
+        cmd.args(["--ignore-config", "--no-warnings", "--no-playlist", "--skip-download", "-j", "--get-comments"]);
+        cmd.args(["--extractor-args", "youtube:max_comments=40,40,0,0;comment_sort=top"]);
+        cmd.arg(format!("https://www.youtube.com/watch?v={video_id}"));
+        hide_console(&mut cmd);
+        let result = match cmd.output() {
+            Ok(out) if out.status.success() => serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                .map_err(|e| e.to_string())
+                .map(|v| {
+                    v["comments"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter(|c| c["parent"].as_str().unwrap_or("root") == "root")
+                                .map(|c| Comment {
+                                    author: c["author"].as_str().unwrap_or_default().to_string(),
+                                    text: c["text"].as_str().unwrap_or_default().to_string(),
+                                    likes: short_count(c["like_count"].as_u64().unwrap_or(0)),
+                                    time: c["_time_text"].as_str().unwrap_or_default().to_string(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }),
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr);
+                Err(err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("取得に失敗しました").trim().to_string())
+            }
+            Err(e) => Err(format!("yt-dlp を起動できません: {e}")),
+        };
+        post(UiMsg::Comments { video_id, result });
+    });
+}
+
+/// Folder for downloaded songs (Music/K-tune).
+pub fn download_dir() -> PathBuf {
+    dirs::audio_dir().or_else(dirs::download_dir).unwrap_or_else(|| PathBuf::from(".")).join("K-tune")
+}
+
+/// Download the audio stream of a song (original format; no ffmpeg needed).
+pub fn spawn_download(track: Track, post: Poster) {
+    std::thread::spawn(move || {
+        let dir = download_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let mut cmd = Command::new(ytdlp_path());
+        cmd.args(["--ignore-config", "--no-warnings", "--no-playlist", "--no-progress"]);
+        cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio/best", "--print", "after_move:filepath", "-o"]);
+        cmd.arg(dir.join("%(artist,uploader)s - %(title)s.%(ext)s"));
+        cmd.arg(format!("https://music.youtube.com/watch?v={}", track.video_id));
+        hide_console(&mut cmd);
+        let msg = match cmd.output() {
+            Ok(out) if out.status.success() => format!("ダウンロードしました: {}（{}）", track.title, dir.display()),
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("").trim().to_string();
+                format!("ダウンロードに失敗しました: {} {line}", track.title)
+            }
+            Err(e) => format!("yt-dlp を起動できません: {e}"),
+        };
+        post(UiMsg::Toast(msg));
+    });
+}
+
 pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
     std::thread::Builder::new()
         .name("api".into())
         .spawn(move || {
             let mut client: Option<Client> = None;
+            let mut accounts = Accounts::default();
+            let demo = cfg!(debug_assertions) && std::env::var_os("KTUNE_DEMO").is_some();
 
-            let login = |jar: CookieJar, save: bool, client: &mut Option<Client>| -> Result<(), String> {
+            // Log in with the active account's saved cookies.
+            let login_active = |accounts: &mut Accounts, client: &mut Option<Client>| -> bool {
+                *client = None;
+                if accounts.active.is_empty() {
+                    post(UiMsg::NeedLogin { msg: String::new(), accounts: accounts.clone() });
+                    return false;
+                }
+                let r = CookieJar::load_from(&account_cookie_path(&accounts.active))
+                    .ok_or_else(|| "保存されたログイン情報を読み込めません。".to_string())
+                    .and_then(|jar| Client::new(&jar))
+                    .and_then(|c| c.account_name().map(|n| (c, n)));
+                match r {
+                    Ok((c, name)) => {
+                        let active = accounts.active.clone();
+                        if let Some(a) = accounts.accounts.iter_mut().find(|a| a.id == active) {
+                            if a.name != name {
+                                a.name = name.clone();
+                                accounts.save();
+                            }
+                        }
+                        *client = Some(c);
+                        post(UiMsg::LoggedIn { name, accounts: accounts.clone() });
+                        true
+                    }
+                    Err(e) => {
+                        post(UiMsg::NeedLogin { msg: e, accounts: accounts.clone() });
+                        false
+                    }
+                }
+            };
+
+            // Add (or refresh) an account from new cookies and make it active.
+            let add_account = |jar: CookieJar, accounts: &mut Accounts, client: &mut Option<Client>| -> Result<(), String> {
                 let c = Client::new(&jar)?;
                 let name = c.account_name()?;
-                if save {
-                    jar.save()?;
-                }
+                let id = accounts
+                    .accounts
+                    .iter()
+                    .find(|a| a.name == name)
+                    .map(|a| a.id.clone())
+                    .unwrap_or_else(|| {
+                        let mut id = new_id();
+                        while accounts.accounts.iter().any(|a| a.id == id) {
+                            id.push('x');
+                        }
+                        accounts.accounts.push(Account { id: id.clone(), name: name.clone() });
+                        id
+                    });
+                jar.save_to(&account_cookie_path(&id))?;
+                accounts.set_active(&id);
                 *client = Some(c);
-                post(UiMsg::LoggedIn(name));
+                post(UiMsg::LoggedIn { name, accounts: accounts.clone() });
                 Ok(())
             };
 
-            let load_library = |client: &Option<Client>| {
-                if let Some(c) = client {
-                    match c.library_playlists() {
-                        Ok(p) => post(UiMsg::Library(p)),
-                        Err(e) => post(UiMsg::Toast(format!("ライブラリの取得に失敗: {e}"))),
-                    }
+            let load_lists = |client: &Option<Client>| {
+                let Some(c) = client else { return };
+                match c.library_playlists() {
+                    Ok(p) => post(UiMsg::Library(p)),
+                    Err(e) => post(UiMsg::Toast(format!("ライブラリの取得に失敗: {e}"))),
+                }
+                match c.home() {
+                    Ok(h) => post(UiMsg::Home(h)),
+                    Err(e) => post(UiMsg::Toast(format!("ホームの取得に失敗: {e}"))),
                 }
             };
 
             while let Ok(cmd) = rx.recv() {
                 match cmd {
                     // Debug builds only: KTUNE_DEMO=1 skips login and shows public playlists.
-                    ApiCmd::Init if cfg!(debug_assertions) && std::env::var_os("KTUNE_DEMO").is_some() => {
-                        client = Some(Client::anonymous());
-                        post(UiMsg::LoggedIn("デモモード（未ログイン）".into()));
-                        let demo = |id: &str, title: &str| Playlist {
+                    ApiCmd::Init if demo => {
+                        let c = Client::anonymous();
+                        post(UiMsg::LoggedIn { name: "デモモード（未ログイン）".into(), accounts: accounts.clone() });
+                        let pl = |id: &str, title: &str| Playlist {
                             browse_id: id.into(),
                             title: title.into(),
                             subtitle: "公開プレイリスト".into(),
                             thumbs: vec![],
                         };
                         post(UiMsg::Library(vec![
-                            demo("VLPLIyWtPwrYr7Yqqj0-n0Sc4tPlaYSfoeGS", "J-POP 名曲"),
-                            demo("VLPLH8SlvExlZpHM8GWkHxZzC9ioEvwih4h_", "J-POP ヒット"),
+                            pl("VLPLIyWtPwrYr7Yqqj0-n0Sc4tPlaYSfoeGS", "J-POP 名曲"),
+                            pl("VLPLH8SlvExlZpHM8GWkHxZzC9ioEvwih4h_", "J-POP ヒット"),
                         ]));
+                        match c.home() {
+                            Ok(h) => post(UiMsg::Home(h)),
+                            Err(e) => post(UiMsg::Toast(format!("ホームの取得に失敗: {e}"))),
+                        }
+                        client = Some(c);
                     }
-                    ApiCmd::Init => match CookieJar::load_saved() {
-                        Some(jar) => match login(jar, false, &mut client) {
-                            Ok(()) => load_library(&client),
-                            Err(e) => post(UiMsg::NeedLogin(e)),
-                        },
-                        None => post(UiMsg::NeedLogin(String::new())),
-                    },
+                    ApiCmd::Init => {
+                        accounts = Accounts::load();
+                        if login_active(&mut accounts, &mut client) {
+                            load_lists(&client);
+                        }
+                    }
                     ApiCmd::LoginCookie(text) => {
                         post(UiMsg::Busy(true));
                         post(UiMsg::Status("確認中…".into()));
                         let mut jar = CookieJar::parse_any(&text);
                         jar.retain_youtube();
-                        match login(jar, true, &mut client) {
-                            Ok(()) => load_library(&client),
-                            Err(e) => post(UiMsg::NeedLogin(e)),
+                        match add_account(jar, &mut accounts, &mut client) {
+                            Ok(()) => load_lists(&client),
+                            Err(msg) => post(UiMsg::LoginFailed(msg)),
                         }
                     }
                     ApiCmd::LoginBrowser(browser) => {
                         post(UiMsg::Busy(true));
                         post(UiMsg::Status(format!("{browser} から取り込み中…")));
-                        match import_from_browser(&browser).and_then(|jar| login(jar, true, &mut client)) {
-                            Ok(()) => load_library(&client),
-                            Err(e) => post(UiMsg::NeedLogin(e)),
+                        match import_from_browser(&browser).and_then(|jar| add_account(jar, &mut accounts, &mut client)) {
+                            Ok(()) => load_lists(&client),
+                            Err(msg) => post(UiMsg::LoginFailed(msg)),
                         }
                     }
-                    ApiCmd::Logout => {
-                        client = None;
-                        let _ = std::fs::remove_file(cookie_path());
-                        post(UiMsg::NeedLogin(String::new()));
-                    }
-                    ApiCmd::LoadLibrary => load_library(&client),
-                    ApiCmd::LoadPlaylist { req, browse_id, title } => {
-                        let Some(c) = &client else { continue };
-                        match c.playlist_tracks(&browse_id) {
-                            Ok(tracks) => {
-                                let subtitle = format!("{} 曲", tracks.len());
-                                post(UiMsg::Tracks { req, title, subtitle, tracks });
+                    ApiCmd::SwitchAccount(id) => {
+                        if accounts.accounts.iter().any(|a| a.id == id) {
+                            accounts.set_active(&id);
+                            if login_active(&mut accounts, &mut client) {
+                                load_lists(&client);
                             }
-                            Err(msg) => post(UiMsg::TracksError { req, msg }),
+                        }
+                    }
+                    ApiCmd::RemoveAccount(id) => {
+                        let was_active = accounts.active == id;
+                        accounts.remove(&id);
+                        if was_active {
+                            if login_active(&mut accounts, &mut client) {
+                                load_lists(&client);
+                            }
+                        } else if let Some(c) = &client {
+                            let name = c.account_name().unwrap_or_default();
+                            post(UiMsg::LoggedIn { name, accounts: accounts.clone() });
+                        }
+                    }
+                    ApiCmd::LoadLibrary => {
+                        if let Some(c) = &client {
+                            match c.library_playlists() {
+                                Ok(p) => post(UiMsg::Library(p)),
+                                Err(e) => post(UiMsg::Toast(format!("ライブラリの取得に失敗: {e}"))),
+                            }
+                        }
+                    }
+                    ApiCmd::LoadHome => {
+                        if let Some(c) = &client {
+                            match c.home() {
+                                Ok(h) => post(UiMsg::Home(h)),
+                                Err(e) => post(UiMsg::Toast(format!("ホームの取得に失敗: {e}"))),
+                            }
+                        }
+                    }
+                    ApiCmd::LoadPlaylist { req, browse_id } => {
+                        let Some(c) = &client else { continue };
+                        match c.playlist(&browse_id) {
+                            Ok(page) => post(UiMsg::Page { req, browse_id, page }),
+                            Err(msg) => post(UiMsg::PageError { req, msg }),
                         }
                     }
                     ApiCmd::Search { req, query } => {
-                        let Some(c) = &client else { continue };
+                        let c = client.get_or_insert_with(Client::anonymous);
                         match c.search_songs(&query) {
-                            Ok(tracks) => {
-                                let subtitle = format!("{} 件", tracks.len());
-                                post(UiMsg::Tracks { req, title: format!("「{query}」の検索結果"), subtitle, tracks });
+                            Ok(tracks) => post(UiMsg::Results { req, tracks }),
+                            Err(e) => {
+                                post(UiMsg::Results { req, tracks: vec![] });
+                                post(UiMsg::Toast(format!("検索に失敗しました: {e}")));
                             }
-                            Err(msg) => post(UiMsg::TracksError { req, msg }),
                         }
+                    }
+                    ApiCmd::Radio { seed, video_id } => {
+                        let c = client.get_or_insert_with(Client::anonymous);
+                        let tracks = c.radio(&video_id).unwrap_or_default();
+                        post(UiMsg::Radio { seed, tracks });
+                    }
+                    ApiCmd::Lyrics(video_id) => {
+                        let c = client.get_or_insert_with(Client::anonymous);
+                        let lyrics = c.lyrics(&video_id).unwrap_or(None);
+                        post(UiMsg::Lyrics { video_id, lyrics });
+                    }
+                    ApiCmd::Loudness(video_id) => {
+                        let db = client.as_ref().and_then(|c| c.loudness(&video_id));
+                        post(UiMsg::Loudness { video_id, db });
                     }
                 }
             }

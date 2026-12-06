@@ -28,8 +28,20 @@ pub fn config_dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("K-tune")
 }
 
+static ACTIVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_active_account(id: &str) {
+    *ACTIVE.lock().unwrap() = id.to_string();
+}
+
+/// Cookie file of the active account (empty path component when none is active).
 pub fn cookie_path() -> PathBuf {
-    config_dir().join("cookies.txt")
+    let id = ACTIVE.lock().unwrap().clone();
+    if id.is_empty() {
+        config_dir().join("accounts").join("none.txt")
+    } else {
+        crate::store::account_cookie_path(&id)
+    }
 }
 
 impl CookieJar {
@@ -157,20 +169,21 @@ impl CookieJar {
         s
     }
 
-    pub fn save(&self) -> Result<PathBuf, String> {
-        let path = cookie_path();
-        std::fs::create_dir_all(config_dir()).map_err(|e| format!("設定フォルダを作成できません: {e}"))?;
-        std::fs::write(&path, self.to_netscape()).map_err(|e| format!("Cookie を保存できません: {e}"))?;
+    pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("設定フォルダを作成できません: {e}"))?;
+        }
+        std::fs::write(path, self.to_netscape()).map_err(|e| format!("Cookie を保存できません: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
-        Ok(path)
+        Ok(())
     }
 
-    pub fn load_saved() -> Option<Self> {
-        let text = std::fs::read_to_string(cookie_path()).ok()?;
+    pub fn load_from(path: &std::path::Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
         let jar = Self::parse_netscape(&text);
         (!jar.cookies.is_empty()).then_some(jar)
     }

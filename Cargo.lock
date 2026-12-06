@@ -2388,12 +2388,13 @@ dependencies = [
 
 [[package]]
 name = "k-tune"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "image",
  "libc",
  "libloading",
+ "serde",
  "serde_json",
  "sha1_smol",
  "slint",

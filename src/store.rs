@@ -1,0 +1,200 @@
+//! Persistent app data: accounts (one cookie file each), settings, recent and pinned playlists.
+
+use crate::auth::{config_dir, now_secs, set_active_account};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Accounts {
+    pub active: String,
+    pub accounts: Vec<Account>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Settings {
+    /// Match the loudness of every song (uses YouTube's per-song loudness, needs login).
+    pub normalize: bool,
+    /// Even out the volume inside a song (dynamic range compression).
+    pub level: bool,
+    /// 0..=100
+    pub level_strength: f32,
+    /// 0 = high, 1 = standard, 2 = low
+    pub quality: i32,
+    pub eq_enabled: bool,
+    /// dB per band, see `EQ_BANDS`.
+    pub eq: Vec<f32>,
+    pub mono: bool,
+    /// mpv audio-device name ("auto" = system default).
+    pub device: String,
+    pub volume: f32,
+    /// After the last queued song: 0 = stop, 1 = repeat the queue, 2 = play similar songs.
+    pub end_action: i32,
+    pub repeat_one: bool,
+}
+
+pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            normalize: true,
+            level: false,
+            level_strength: 50.0,
+            quality: 0,
+            eq_enabled: false,
+            eq: vec![0.0; EQ_BANDS.len()],
+            mono: false,
+            device: "auto".into(),
+            volume: 80.0,
+            end_action: 2,
+            repeat_one: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct SavedPlaylist {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumb: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Saved {
+    pub settings: Settings,
+    pub recent: Vec<SavedPlaylist>,
+    pub pinned: Vec<SavedPlaylist>,
+}
+
+const MAX_RECENT: usize = 20;
+
+fn accounts_path() -> PathBuf {
+    config_dir().join("accounts.json")
+}
+
+fn state_path() -> PathBuf {
+    config_dir().join("state.json")
+}
+
+pub fn account_cookie_path(id: &str) -> PathBuf {
+    config_dir().join("accounts").join(format!("{id}.txt"))
+}
+
+fn write_json<T: Serialize>(path: &PathBuf, v: &T) {
+    let _ = std::fs::create_dir_all(config_dir());
+    if let Ok(text) = serde_json::to_string_pretty(v) {
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+impl Accounts {
+    /// Loads accounts.json, migrating the single cookies.txt of v0.1 into an account.
+    pub fn load() -> Self {
+        let mut a: Accounts = std::fs::read_to_string(accounts_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let legacy = config_dir().join("cookies.txt");
+        if legacy.is_file() {
+            let id = new_id();
+            let dst = account_cookie_path(&id);
+            let _ = std::fs::create_dir_all(dst.parent().unwrap());
+            if std::fs::rename(&legacy, &dst).is_ok() {
+                a.accounts.push(Account { id: id.clone(), name: String::new() });
+                a.active = id;
+                a.save();
+            }
+        }
+        a.accounts.retain(|x| account_cookie_path(&x.id).is_file());
+        if !a.accounts.iter().any(|x| x.id == a.active) {
+            a.active = a.accounts.first().map(|x| x.id.clone()).unwrap_or_default();
+        }
+        set_active_account(&a.active);
+        a
+    }
+
+    pub fn save(&self) {
+        write_json(&accounts_path(), self);
+    }
+
+    pub fn set_active(&mut self, id: &str) {
+        self.active = id.to_string();
+        set_active_account(id);
+        self.save();
+    }
+
+    /// Removes an account and deletes its cookies.
+    pub fn remove(&mut self, id: &str) {
+        let _ = std::fs::remove_file(account_cookie_path(id));
+        self.accounts.retain(|a| a.id != id);
+        if self.active == id {
+            let next = self.accounts.first().map(|a| a.id.clone()).unwrap_or_default();
+            self.set_active(&next);
+        } else {
+            self.save();
+        }
+    }
+}
+
+pub fn new_id() -> String {
+    format!("a{}", now_secs())
+}
+
+impl Saved {
+    pub fn load() -> Self {
+        let mut s: Saved = std::fs::read_to_string(state_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        s.settings.eq.resize(EQ_BANDS.len(), 0.0);
+        s
+    }
+
+    pub fn save(&self) {
+        write_json(&state_path(), self);
+    }
+
+    pub fn add_recent(&mut self, p: SavedPlaylist) {
+        self.recent.retain(|r| r.id != p.id);
+        if let Some(pin) = self.pinned.iter_mut().find(|r| r.id == p.id) {
+            *pin = p.clone();
+        }
+        self.recent.insert(0, p);
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.pinned.iter().any(|p| p.id == id)
+    }
+
+    pub fn toggle_pin(&mut self, p: SavedPlaylist) -> bool {
+        if self.is_pinned(&p.id) {
+            self.pinned.retain(|r| r.id != p.id);
+            false
+        } else {
+            self.pinned.push(p);
+            true
+        }
+    }
+
+    /// Sidebar list: pinned first, then recently played.
+    pub fn sidebar(&self) -> Vec<(SavedPlaylist, bool)> {
+        let mut v: Vec<(SavedPlaylist, bool)> = self.pinned.iter().map(|p| (p.clone(), true)).collect();
+        v.extend(self.recent.iter().filter(|r| !self.is_pinned(&r.id)).map(|r| (r.clone(), false)));
+        v
+    }
+}
