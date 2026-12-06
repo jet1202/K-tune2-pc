@@ -1,0 +1,28 @@
+[package]
+name = "k-tune"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight unofficial YouTube Music desktop client (Rust + Slint + libmpv)"
+license = "MIT"
+repository = "https://github.com/jet1202/K-tune2-pc"
+
+[dependencies]
+slint = "1"
+libloading = "0.8"
+ureq = { version = "2", features = ["json"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1_smol = { version = "1", features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+dirs = "6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,697 @@
+import { Button, LineEdit, ComboBox, ListView } from "std-widgets.slint";
+
+export struct PlaylistItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    thumb: image,
+}
+
+export struct TrackItem {
+    title: string,
+    artist: string,
+    duration: string,
+    thumb: image,
+}
+
+export enum IconKind { play, pause, next, prev, back, down, volume, note, logout, refresh }
+
+export global Theme {
+    out property <color> bg: #0b0b0d;
+    out property <color> panel: #131316;
+    out property <color> bar: #18181c;
+    out property <color> surface: #1d1d22;
+    out property <color> surface2: #2a2a31;
+    out property <color> hover: #ffffff14;
+    out property <color> pressed: #ffffff26;
+    out property <color> text: #f2f2f4;
+    out property <color> subtext: #a3a3ad;
+    out property <color> accent: #ff5470;
+    out property <color> track: #ffffff33;
+}
+
+export global AppState {
+    // auth
+    in-out property <bool> checking: true;
+    in-out property <bool> logged-in: false;
+    in-out property <bool> busy: false;
+    in-out property <string> account-name;
+    in-out property <string> status;
+    in-out property <string> toast;
+    // library
+    in-out property <[PlaylistItem]> playlists;
+    in-out property <string> selected-id;
+    in-out property <[TrackItem]> tracks;
+    in-out property <string> tracks-title: "ライブラリ";
+    in-out property <string> tracks-subtitle;
+    in-out property <bool> tracks-loading: false;
+    // player
+    in-out property <bool> has-media: false;
+    in-out property <string> now-title;
+    in-out property <string> now-artist;
+    in-out property <image> now-art;
+    in-out property <bool> paused: true;
+    in-out property <bool> media-loading: false;
+    in-out property <float> position: 0;
+    in-out property <float> duration: 0;
+    in-out property <string> position-text: "0:00";
+    in-out property <string> duration-text: "0:00";
+    in-out property <float> volume: 80;
+    in-out property <int> current-index: -1;
+    // mobile layout state (kept here so it survives layout switches)
+    in-out property <int> mobile-page: 0;
+    in-out property <bool> full-player: false;
+
+    callback login-browser(string);
+    callback login-cookie(string);
+    callback logout();
+    callback refresh-library();
+    callback open-playlist(string, string);
+    callback search(string);
+    callback play-track(int);
+    callback toggle-pause();
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback set-volume(float);
+    callback visible-range(int, int);
+}
+
+// ------------------------------------------------------------------ basics
+
+component Icon inherits Rectangle {
+    in property <IconKind> kind;
+    in property <color> tint: Theme.text;
+    if root.kind == IconKind.play: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M8 5v14l11-7z";
+    }
+    if root.kind == IconKind.pause: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
+    }
+    if root.kind == IconKind.next: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z";
+    }
+    if root.kind == IconKind.prev: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M6 6h2v12H6zm3.5 6l8.5 6V6z";
+    }
+    if root.kind == IconKind.back: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z";
+    }
+    if root.kind == IconKind.down: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z";
+    }
+    if root.kind == IconKind.volume: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
+    }
+    if root.kind == IconKind.note: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z";
+    }
+    if root.kind == IconKind.logout: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z";
+    }
+    if root.kind == IconKind.refresh: Path {
+        width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
+        commands: "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z";
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <IconKind> kind;
+    in property <length> size: 36px;
+    in property <length> icon-size: root.size * 0.62;
+    in property <color> tint: Theme.text;
+    in property <color> base: transparent;
+    callback clicked();
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.base;
+    Rectangle {
+        width: root.width; height: root.height;
+        border-radius: root.border-radius;
+        background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    }
+    Icon { kind: root.kind; tint: root.tint; width: root.icon-size; height: root.icon-size; }
+    ta := TouchArea {
+        width: root.width; height: root.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SeekBar inherits Rectangle {
+    in property <float> ratio;
+    in property <length> thickness: 4px;
+    in property <color> fill-color: Theme.text;
+    callback moved(float);
+    callback committed(float);
+    property <float> drag: 0;
+    property <float> shown: ta.pressed ? root.drag : max(0, min(1, root.ratio));
+    min-height: 18px;
+    Rectangle {
+        x: 0; y: (root.height - root.thickness) / 2;
+        width: root.width; height: root.thickness;
+        border-radius: root.thickness / 2;
+        background: Theme.track;
+    }
+    Rectangle {
+        x: 0; y: (root.height - root.thickness) / 2;
+        width: root.width * root.shown; height: root.thickness;
+        border-radius: root.thickness / 2;
+        background: root.fill-color;
+    }
+    Rectangle {
+        visible: ta.has-hover || ta.pressed;
+        width: 12px; height: 12px; border-radius: 6px;
+        background: root.fill-color;
+        x: root.width * root.shown - 6px;
+        y: (root.height - 12px) / 2;
+    }
+    ta := TouchArea {
+        width: root.width; height: root.height;
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                root.drag = max(0, min(1, self.mouse-x / self.width));
+                root.moved(root.drag);
+            } else if (ev.kind == PointerEventKind.up) {
+                root.committed(root.drag);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag = max(0, min(1, self.mouse-x / self.width));
+                root.moved(root.drag);
+            }
+        }
+    }
+}
+
+component Art inherits Rectangle {
+    in property <image> source;
+    border-radius: 4px;
+    clip: true;
+    background: Theme.surface2;
+    Icon { kind: IconKind.note; tint: Theme.subtext; width: root.width * 0.45; height: root.height * 0.45; }
+    Image { width: root.width; height: root.height; source: root.source; image-fit: cover; }
+}
+
+// ------------------------------------------------------------------ lists
+
+component TrackRow inherits Rectangle {
+    in property <TrackItem> item;
+    in property <int> index;
+    in property <bool> current;
+    callback clicked();
+    height: 56px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        width: root.width; height: root.height;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 16px; spacing: 12px;
+        Rectangle {
+            width: 28px;
+            if !root.current: Text {
+                text: root.index + 1; color: Theme.subtext; font-size: 12px;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            if root.current: Icon {
+                kind: AppState.paused ? IconKind.pause : IconKind.play;
+                tint: Theme.accent; width: 16px; height: 16px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Art { width: 40px; height: 40px; source: root.item.thumb; }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Text {
+                text: root.item.title; overflow: elide; font-size: 14px;
+                color: root.current ? Theme.accent : Theme.text;
+            }
+            Text { text: root.item.artist; overflow: elide; font-size: 12px; color: Theme.subtext; }
+        }
+        Text { text: root.item.duration; font-size: 12px; color: Theme.subtext; vertical-alignment: center; }
+    }
+}
+
+component TrackList inherits Rectangle {
+    in property <[TrackItem]> model: AppState.tracks;
+    property <length> row-h: 56px;
+    changed model => { lv.content-y = 0; }
+    lv := ListView {
+        width: root.width; height: root.height;
+        for t[i] in root.model: TrackRow {
+            item: t;
+            index: i;
+            current: i == AppState.current-index;
+            clicked => { AppState.play-track(i); }
+        }
+        changed content-y => { root.report(); }
+        changed visible-height => { root.report(); }
+    }
+    if root.model.length == 0 && !AppState.tracks-loading: Text {
+        width: root.width - 48px;
+        text: "プレイリストを選ぶか、曲を検索してください";
+        color: Theme.subtext; wrap: word-wrap; horizontal-alignment: center;
+    }
+    if AppState.tracks-loading: Text { text: "読み込み中…"; color: Theme.subtext; }
+    function report() {
+        AppState.visible-range(
+            floor(-lv.content-y / root.row-h),
+            ceil((-lv.content-y + lv.visible-height) / root.row-h));
+    }
+}
+
+component PlaylistRow inherits Rectangle {
+    in property <PlaylistItem> item;
+    in property <bool> selected;
+    in property <length> art-size: 40px;
+    callback clicked();
+    height: root.art-size + 16px;
+    border-radius: 6px;
+    background: root.selected ? Theme.surface2 : ta.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding: 8px; spacing: 12px;
+        Art { width: root.art-size; height: root.art-size; source: root.item.thumb; }
+        VerticalLayout {
+            alignment: center; spacing: 2px;
+            Text { text: root.item.title; color: Theme.text; overflow: elide; font-size: 14px; }
+            Text { text: root.item.subtitle; color: Theme.subtext; overflow: elide; font-size: 12px; }
+        }
+    }
+    ta := TouchArea {
+        width: root.width; height: root.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ------------------------------------------------------------------ player parts
+
+component Transport inherits HorizontalLayout {
+    in property <length> big: 40px;
+    in property <length> small: 36px;
+    spacing: 8px;
+    alignment: center;
+    VerticalLayout {
+        alignment: center;
+        IconButton { kind: IconKind.prev; size: root.small; clicked => { AppState.prev(); } }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            kind: AppState.paused ? IconKind.play : IconKind.pause;
+            size: root.big; icon-size: root.big * 0.55;
+            base: Theme.text; tint: #000000;
+            clicked => { AppState.toggle-pause(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton { kind: IconKind.next; size: root.small; clicked => { AppState.next(); } }
+    }
+}
+
+component VolumeControl inherits HorizontalLayout {
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        Icon { kind: IconKind.volume; width: 20px; height: 20px; tint: Theme.subtext; }
+    }
+    SeekBar {
+        horizontal-stretch: 1;
+        ratio: AppState.volume / 100;
+        moved(r) => { AppState.set-volume(r * 100); }
+        committed(r) => { AppState.set-volume(r * 100); }
+    }
+}
+
+// ------------------------------------------------------------------ desktop
+
+component Sidebar inherits Rectangle {
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 8px; spacing: 4px;
+        HorizontalLayout {
+            padding: 8px; spacing: 4px;
+            Text {
+                text: "K-tune"; font-size: 20px; font-weight: 800; color: Theme.text;
+                vertical-alignment: center; horizontal-stretch: 1;
+            }
+            IconButton { kind: IconKind.refresh; size: 32px; clicked => { AppState.refresh-library(); } }
+        }
+        HorizontalLayout {
+            padding-left: 8px; padding-bottom: 4px;
+            Text { text: "ライブラリ"; color: Theme.subtext; font-size: 12px; }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for p in AppState.playlists: PlaylistRow {
+                item: p;
+                selected: p.id == AppState.selected-id;
+                clicked => { AppState.open-playlist(p.id, p.title); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.surface2; }
+        HorizontalLayout {
+            padding: 8px; spacing: 8px;
+            Text {
+                text: AppState.account-name; color: Theme.text; overflow: elide;
+                vertical-alignment: center; horizontal-stretch: 1;
+            }
+            IconButton { kind: IconKind.logout; size: 32px; clicked => { AppState.logout(); } }
+        }
+    }
+}
+
+component TrackPane inherits Rectangle {
+    in property <bool> compact;
+    background: Theme.bg;
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 16px; padding-bottom: 8px; spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                Text { text: AppState.tracks-title; font-size: 22px; font-weight: 700; color: Theme.text; overflow: elide; }
+                Text { text: AppState.tracks-subtitle; font-size: 12px; color: Theme.subtext; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                LineEdit {
+                    width: root.compact ? 180px : 260px;
+                    placeholder-text: "曲を検索";
+                    accepted(t) => { AppState.search(t); }
+                }
+            }
+        }
+        TrackList { vertical-stretch: 1; }
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    in property <bool> show-volume: true;
+    height: 88px;
+    background: Theme.bar;
+    VerticalLayout {
+        SeekBar {
+            height: 16px; thickness: 3px; fill-color: Theme.accent;
+            ratio: AppState.duration > 0 ? AppState.position / AppState.duration : 0;
+            committed(r) => { AppState.seek(r * AppState.duration); }
+        }
+        HorizontalLayout {
+            padding-left: 16px; padding-right: 20px; padding-bottom: 10px; spacing: 16px;
+            Transport { horizontal-stretch: 0; }
+            Text {
+                text: AppState.position-text + " / " + AppState.duration-text;
+                width: 84px; horizontal-alignment: center;
+                color: Theme.subtext; font-size: 12px; vertical-alignment: center;
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1; spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Art { width: 48px; height: 48px; source: AppState.now-art; }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Text {
+                        text: AppState.has-media ? AppState.now-title : "再生していません";
+                        color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide;
+                    }
+                    Text {
+                        text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                        color: Theme.subtext; font-size: 12px; overflow: elide;
+                    }
+                }
+            }
+            if root.show-volume: VolumeControl { width: 150px; }
+        }
+    }
+}
+
+component DesktopView inherits Rectangle {
+    in property <bool> compact;
+    background: Theme.bg;
+    VerticalLayout {
+        HorizontalLayout {
+            Sidebar { width: root.compact ? 210px : 270px; }
+            TrackPane { horizontal-stretch: 1; compact: root.compact; }
+        }
+        PlayerBar { show-volume: !root.compact; }
+    }
+}
+
+// ------------------------------------------------------------------ mobile (portrait)
+
+component MiniPlayer inherits Rectangle {
+    height: 66px;
+    background: Theme.bar;
+    TouchArea {
+        width: root.width; height: root.height;
+        mouse-cursor: pointer;
+        clicked => { AppState.full-player = true; }
+    }
+    Rectangle {
+        x: 0; y: 0; height: 2px;
+        width: root.width * (AppState.duration > 0 ? AppState.position / AppState.duration : 0);
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding: 8px; padding-left: 12px; spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Art { width: 48px; height: 48px; source: AppState.now-art; }
+        }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Text { text: AppState.now-title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+            Text {
+                text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                color: Theme.subtext; font-size: 12px; overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                kind: AppState.paused ? IconKind.play : IconKind.pause;
+                size: 44px;
+                clicked => { AppState.toggle-pause(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton { kind: IconKind.next; size: 40px; clicked => { AppState.next(); } }
+        }
+    }
+}
+
+component FullPlayer inherits Rectangle {
+    property <length> art-size: max(96px, min(root.width - 64px, root.height - 400px));
+    background: @linear-gradient(180deg, #2a1f2a 0%, Theme.bg 60%);
+    // Swallow clicks so they do not reach the list underneath.
+    TouchArea { width: root.width; height: root.height; }
+    VerticalLayout {
+        padding: 20px; padding-left: 32px; padding-right: 32px; spacing: 14px;
+        HorizontalLayout {
+            alignment: start;
+            IconButton { kind: IconKind.down; size: 40px; clicked => { AppState.full-player = false; } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            alignment: center;
+            Art { width: root.art-size; height: root.art-size; border-radius: 10px; source: AppState.now-art; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: AppState.now-title; font-size: 22px; font-weight: 700; color: Theme.text;
+                overflow: elide; horizontal-alignment: center;
+            }
+            Text {
+                text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                font-size: 15px; color: Theme.subtext; overflow: elide; horizontal-alignment: center;
+            }
+        }
+        VerticalLayout {
+            SeekBar {
+                height: 24px; fill-color: Theme.text;
+                ratio: AppState.duration > 0 ? AppState.position / AppState.duration : 0;
+                committed(r) => { AppState.seek(r * AppState.duration); }
+            }
+            HorizontalLayout {
+                Text { text: AppState.position-text; color: Theme.subtext; font-size: 12px; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: AppState.duration-text; color: Theme.subtext; font-size: 12px; }
+            }
+        }
+        Transport { big: 72px; small: 52px; spacing: 28px; }
+        VolumeControl { }
+        Rectangle { height: 8px; }
+    }
+}
+
+component MobileView inherits Rectangle {
+    background: Theme.bg;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 56px; padding-left: 8px; padding-right: 8px; spacing: 8px;
+            if AppState.mobile-page == 1: VerticalLayout {
+                alignment: center;
+                IconButton { kind: IconKind.back; clicked => { AppState.mobile-page = 0; } }
+            }
+            if AppState.mobile-page == 1: Text {
+                text: AppState.tracks-title; font-size: 18px; font-weight: 700; color: Theme.text;
+                vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+            }
+            if AppState.mobile-page == 0: Text {
+                text: "K-tune"; font-size: 20px; font-weight: 800; color: Theme.text;
+                vertical-alignment: center;
+            }
+            if AppState.mobile-page == 0: VerticalLayout {
+                alignment: center; horizontal-stretch: 1;
+                LineEdit {
+                    placeholder-text: "曲を検索";
+                    accepted(t) => {
+                        AppState.search(t);
+                        AppState.mobile-page = 1;
+                    }
+                }
+            }
+            if AppState.mobile-page == 0: VerticalLayout {
+                alignment: center;
+                IconButton { kind: IconKind.logout; clicked => { AppState.logout(); } }
+            }
+        }
+        if AppState.mobile-page == 0: ListView {
+            vertical-stretch: 1;
+            for p in AppState.playlists: PlaylistRow {
+                item: p;
+                art-size: 56px;
+                selected: false;
+                clicked => {
+                    AppState.open-playlist(p.id, p.title);
+                    AppState.mobile-page = 1;
+                }
+            }
+        }
+        if AppState.mobile-page == 1: TrackList { vertical-stretch: 1; }
+        if AppState.has-media: MiniPlayer { }
+    }
+    if AppState.full-player && AppState.has-media: FullPlayer {
+        x: 0; y: 0; width: root.width; height: root.height;
+    }
+}
+
+// ------------------------------------------------------------------ login
+
+component LoginView inherits Rectangle {
+    background: Theme.bg;
+    // A Flickable keeps the (width dependent) height of the wrapped texts from
+    // constraining the window size, and lets the card scroll in short windows.
+    fl := Flickable {
+        width: root.width;
+        height: root.height;
+        content-width: root.width;
+        content-height: max(root.height, card.height + 32px);
+            card := Rectangle {
+                width: min(520px, root.width - 32px);
+                height: card-layout.preferred-height;
+                x: (root.width - self.width) / 2;
+                y: (fl.content-height - self.height) / 2;
+                background: Theme.surface;
+                border-radius: 12px;
+                card-layout := VerticalLayout {
+                    padding: 24px; spacing: 10px;
+                    Text { text: "K-tune"; font-size: 28px; font-weight: 800; color: Theme.text; }
+                    Text { text: "YouTube Music アカウントでログインします。"; color: Theme.subtext; wrap: word-wrap; }
+                    Text { text: "方法1: ブラウザから取り込む"; font-weight: 700; color: Theme.text; }
+                    Text {
+                        text: "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります（その場合は方法2）。";
+                        color: Theme.subtext; wrap: word-wrap; font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cb := ComboBox {
+                            horizontal-stretch: 1;
+                            model: ["firefox", "chrome", "edge", "brave", "vivaldi", "opera", "chromium"];
+                        }
+                        Button {
+                            text: "取り込む";
+                            enabled: !AppState.busy;
+                            clicked => { AppState.login-browser(cb.current-value); }
+                        }
+                    }
+                    Text { text: "方法2: Cookie を貼り付け"; font-weight: 700; color: Theme.text; }
+                    Text {
+                        text: "ブラウザで music.youtube.com を開き、開発者ツール (F12) → ネットワーク → 「browse」リクエスト → リクエストヘッダーの cookie の値をコピーして貼り付けます（cookies.txt 形式も可）。";
+                        color: Theme.subtext; wrap: word-wrap; font-size: 12px;
+                    }
+                    // Masked single-line input: the cookie is a secret.
+                    te := LineEdit { placeholder-text: "cookie の値を貼り付け"; input-type: password; }
+                    Button {
+                        text: "Cookie でログイン";
+                        primary: true;
+                        enabled: !AppState.busy && te.text != "";
+                        clicked => { AppState.login-cookie(te.text); }
+                    }
+                    if AppState.status != "": Text {
+                        text: AppState.status; color: Theme.accent; wrap: word-wrap; font-size: 12px;
+                    }
+                }
+            }
+    }
+}
+
+// ------------------------------------------------------------------ window
+
+export component AppWindow inherits Window {
+    title: "K-tune";
+    icon: @image-url("../assets/icon.png");
+    min-width: 320px;
+    min-height: 420px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    // Portrait (smartphone-like) layout once the window is clearly taller than wide.
+    property <bool> portrait: root.height >= root.width * 1.2 || root.width < 560px;
+
+    if AppState.checking: Text { text: "起動中…"; color: Theme.subtext; }
+    if !AppState.checking && !AppState.logged-in: LoginView { x: 0; y: 0; width: root.width; height: root.height; }
+    if AppState.logged-in && !root.portrait: DesktopView {
+        x: 0; y: 0; width: root.width; height: root.height;
+        compact: root.width < 900px;
+    }
+    if AppState.logged-in && root.portrait: MobileView { x: 0; y: 0; width: root.width; height: root.height; }
+
+    if AppState.toast != "": Rectangle {
+        width: min(root.width - 32px, toast-text.preferred-width + 32px);
+        height: 40px;
+        x: (root.width - self.width) / 2;
+        y: root.height - 150px;
+        border-radius: 8px;
+        background: #333338;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000080;
+        toast-text := Text {
+            width: parent.width - 32px;
+            text: AppState.toast; color: Theme.text; font-size: 13px;
+            overflow: elide; horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}

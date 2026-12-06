@@ -1,0 +1,4 @@
+/target
+# Runtime binaries (fetched by scripts/setup-windows.ps1)
+/lib
+*.bak
