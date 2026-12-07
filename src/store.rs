@@ -59,6 +59,10 @@ pub struct Settings {
     pub accent: String,
     /// Seek bar colour: "" = the accent colour, "text" = white (dark) / black (light), or "#rrggbb".
     pub seek: String,
+    /// Look for a new K-tune release at startup.
+    pub check_updates: bool,
+    /// Version whose "new version" notice was closed; it is not shown again.
+    pub dismissed_update: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -124,6 +128,8 @@ impl Default for Settings {
             theme: 0,
             accent: ACCENTS[0].into(),
             seek: String::new(),
+            check_updates: true,
+            dismissed_update: String::new(),
         }
     }
 }

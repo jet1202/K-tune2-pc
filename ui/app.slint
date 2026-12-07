@@ -263,6 +263,13 @@ export global AppState {
     in-out property <int> seek-index: 0;
     callback set-accent(int);
     callback set-seek(int);
+    // new version notice
+    in-out property <string> app-version;
+    in-out property <bool> check-updates: true;
+    in-out property <string> update-version;   // "" = none
+    in-out property <bool> update-shown;        // the banner (closed with ×)
+    callback open-update();
+    callback dismiss-update();
     callback go-back();
 
     public function open-menu(kind: int, list: int, index: int, x: length, y: length) {
@@ -719,6 +726,8 @@ component Card inherits Rectangle {
     in property <string> subtitle;
     in property <length> size: 150px;
     callback clicked();
+    // Right click: window position of the pointer.
+    callback menu(length, length);
     width: root.size;
     height: root.size + 58px;
     VerticalLayout {
@@ -734,6 +743,11 @@ component Card inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -799,6 +813,10 @@ component HomePage inherits Rectangle {
                 for c[ci] in s.items: Card {
                     size: root.card; thumb: c.thumb; title: c.title; subtitle: c.subtitle;
                     clicked => { AppState.open-home-item(si, ci); }
+                    // Songs: the usual song menu (play next, add to queue, ...), opening at the pointer.
+                    menu(x, y) => {
+                        if (c.song) { AppState.open-menu(0, 4, si * 1000 + ci, x + 240px, y); }
+                    }
                 }
             }
         }
@@ -1115,6 +1133,16 @@ component SettingsPage inherits Rectangle {
                 title: "Discord に再生中の曲を表示";
                 note: "Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。";
                 Switch { checked <=> AppState.discord; toggled => { AppState.settings-changed(); } }
+            }
+            SettingRow {
+                title: "新しいバージョンを確認する";
+                note: "起動時に GitHub のリリースを確認し、新しいバージョンがあればお知らせします。現在のバージョン: " + AppState.app-version
+                    + (AppState.update-version != "" ? "（" + AppState.update-version + " が公開されています）" : "");
+                if AppState.update-version != "": PillButton {
+                    text: "ダウンロードページ"; icon: IconKind.open; height: 32px;
+                    clicked => { AppState.open-update(); }
+                }
+                Switch { checked <=> AppState.check-updates; toggled => { AppState.settings-changed(); } }
             }
             if AppState.is-windows: SettingRow {
                 title: "× で閉じたときにトレイに格納する";
@@ -2143,6 +2171,36 @@ export component AppWindow inherits Window {
         x: 0; y: 0; width: root.width; height: root.height;
     }
     if root.show-login: LoginView { x: 0; y: 0; width: root.width; height: root.height; }
+
+    // New version notice, near the top centre.
+    if AppState.update-shown && AppState.update-version != "" && !AppState.full-player: Rectangle {
+        width: min(root.width - 24px, 460px);
+        height: banner.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: 60px;
+        border-radius: 10px;
+        background: Theme.popup;
+        border-width: 1px; border-color: Theme.accent.with-alpha(0.6);
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000050;
+        TouchArea { }
+        banner := HorizontalLayout {
+            padding: 10px; padding-left: 14px; spacing: 8px;
+            VerticalLayout {
+                alignment: center; spacing: 2px; horizontal-stretch: 1;
+                Text { text: "新しいバージョン " + AppState.update-version + " が公開されています"; color: Theme.text; font-weight: 700; wrap: word-wrap; }
+                Text { text: "現在のバージョン: " + AppState.app-version; color: Theme.subtext; font-size: 12px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                PillButton { text: "ダウンロード"; icon: IconKind.open; primary: true; height: 34px; clicked => { AppState.open-update(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { kind: IconKind.close; size: 32px; clicked => { AppState.dismiss-update(); } }
+            }
+        }
+    }
 
     if AppState.menu-open: Menu { x: 0; y: 0; width: root.width; height: root.height; }
     if AppState.info-open: InfoDialog { x: 0; y: 0; width: root.width; height: root.height; }

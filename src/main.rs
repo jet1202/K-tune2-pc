@@ -6,10 +6,12 @@ mod lyrics;
 mod mpv;
 mod presence;
 mod resolver;
+mod single;
 mod store;
 mod thumbs;
 #[cfg(windows)]
 mod tray;
+mod update;
 mod worker;
 mod ytm;
 
@@ -48,6 +50,9 @@ const LIST_RESULTS: usize = 1;
 const LIST_QUEUE: usize = 2;
 /// Menu "list" value for the song shown in the full player.
 const LIST_NOW: i32 = 3;
+/// Menu "list" value for a song card on the home page; the index is shelf * HOME_STRIDE + card.
+const LIST_HOME: i32 = 4;
+const HOME_STRIDE: usize = 1000;
 
 const PROP_TIME: u64 = 1;
 const PROP_DURATION: u64 = 2;
@@ -637,6 +642,7 @@ fn read_settings(ui: &AppWindow) {
         st.discord = g.get_discord();
         st.close_to_tray = g.get_close_to_tray();
         st.theme = g.get_theme_mode().clamp(0, 2);
+        st.check_updates = g.get_check_updates();
         if st.prefer_synced != g.get_prefer_synced() {
             st.prefer_synced = g.get_prefer_synced();
             s.lyrics.clear();
@@ -650,6 +656,9 @@ fn read_settings(ui: &AppWindow) {
     .ok();
     cached_system_dark(true);
     apply_theme(ui);
+    if !g.get_check_updates() {
+        g.set_update_shown(false);
+    }
     schedule_save();
 }
 
@@ -790,6 +799,8 @@ fn push_settings(ui: &AppWindow) {
     g.set_discord(st.discord);
     g.set_close_to_tray(st.close_to_tray);
     g.set_prefer_synced(st.prefer_synced);
+    g.set_check_updates(st.check_updates);
+    g.set_app_version(update::CURRENT.into());
     apply_theme(ui);
     g.set_is_windows(cfg!(windows));
     g.set_download_dir(worker::download_dir().display().to_string().into());
@@ -1187,6 +1198,10 @@ fn list_track(list: i32, index: i32) -> Option<Track> {
     with(|s| match list {
         0 => s.page_tracks.get(i).cloned(),
         1 => s.results.get(i).cloned(),
+        LIST_HOME => match s.home.get(i / HOME_STRIDE).and_then(|sh| sh.get(i % HOME_STRIDE)) {
+            Some(ytm::HomeItem { target: HomeTarget::Song(t), .. }) => Some(t.clone()),
+            _ => None,
+        },
         _ => s.queue.get(i).map(|q| q.track.clone()),
     })
 }
@@ -1335,6 +1350,41 @@ fn sync_outputs(ui: &AppWindow) {
 fn show_main(ui: &AppWindow) {
     let _ = ui.show();
     ui.window().set_minimized(false);
+}
+
+// ------------------------------------------------------------------ new version notice
+
+thread_local! {
+    static UPDATE_URL: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Looks for a newer release in the background and shows the notice when there is one.
+fn check_for_update(ui: &AppWindow) {
+    if !with(|s| s.saved.settings.check_updates) {
+        return;
+    }
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let Ok(Some(rel)) = update::check() else { return };
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            UPDATE_URL.with(|u| *u.borrow_mut() = rel.url.clone());
+            let g = ui.global::<AppState>();
+            g.set_update_version(rel.version.clone().into());
+            g.set_update_shown(with(|s| s.saved.settings.dismissed_update != rel.version));
+        });
+    });
+}
+
+fn open_url(url: &str) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        // `explorer <url>` opens the default browser without a console window.
+        std::process::Command::new("explorer").arg(url).spawn()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    }
 }
 
 fn toggle_pip(ui: &AppWindow) {
@@ -2126,7 +2176,23 @@ fn main() {
         std::env::set_var("SLINT_BACKEND", "winit-software");
     }
 
+    // Only one K-tune: a second start shows the running one instead.
+    let listener = match single::acquire() {
+        single::Instance::Secondary => return,
+        single::Instance::Primary(l) => l,
+    };
+
     let ui = AppWindow::new().expect("failed to create window");
+    if let Some(l) = listener {
+        let w = ui.as_weak();
+        single::serve(l, move || {
+            let _ = w.upgrade_in_event_loop(|ui| {
+                show_main(&ui);
+                #[cfg(windows)]
+                single::raise_window("K-tune");
+            });
+        });
+    }
     let weak = ui.as_weak();
     let post: Poster = Arc::new(move |msg: UiMsg| {
         let _ = weak.upgrade_in_event_loop(move |ui| handle(&ui, msg));
@@ -2578,6 +2644,25 @@ fn main() {
     let w = ui.as_weak();
     g.on_go_back(move || nav_back(&w.unwrap()));
     let w = ui.as_weak();
+    g.on_open_update(move || {
+        let url = UPDATE_URL.with(|u| u.borrow().clone());
+        if url.is_empty() {
+            return;
+        }
+        if open_url(&url).is_err() {
+            show_toast(&w.unwrap(), format!("ブラウザで開いてください: {url}"));
+        }
+    });
+    let w = ui.as_weak();
+    g.on_dismiss_update(move || {
+        let ui = w.unwrap();
+        let g = ui.global::<AppState>();
+        g.set_update_shown(false);
+        let v = g.get_update_version().to_string();
+        with(|s| s.saved.settings.dismissed_update = v);
+        schedule_save();
+    });
+    let w = ui.as_weak();
     g.on_set_accent(move |i| {
         let Some(h) = store::ACCENTS.get(i.max(0) as usize) else { return };
         with(|s| s.saved.settings.accent = h.to_string());
@@ -2671,6 +2756,7 @@ fn main() {
 
     send(ApiCmd::Init);
     ui.show().expect("failed to show window");
+    check_for_update(&ui);
     slint::run_event_loop_until_quit().expect("event loop failed");
     drop(sync_timer);
     #[cfg(windows)]

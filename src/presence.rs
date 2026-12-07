@@ -24,9 +24,13 @@ pub struct Playing {
     pub end_ms: i64,
 }
 
+/// Paused longer than this: the activity is removed from Discord until playback resumes.
+const HIDE_AFTER_PAUSE: Duration = Duration::from_secs(5 * 60);
+
 pub struct Presence {
     tx: Sender<Option<Playing>>,
     last: Option<Playing>,
+    paused_since: Option<Instant>,
 }
 
 impl Presence {
@@ -36,11 +40,19 @@ impl Presence {
             .name("discord".into())
             .spawn(move || run(rx))
             .expect("spawn discord thread");
-        Presence { tx, last: None }
+        Presence { tx, last: None, paused_since: None }
     }
 
     /// Sends the state when it changed meaningfully (timestamps drift by < 2 s are ignored).
+    /// Called regularly, so a long pause is noticed here.
     pub fn update(&mut self, p: Option<Playing>) {
+        let paused = p.as_ref().is_some_and(|p| p.paused);
+        if !paused {
+            self.paused_since = None;
+        } else if self.paused_since.is_none() {
+            self.paused_since = Some(Instant::now());
+        }
+        let p = if self.paused_since.is_some_and(|t| t.elapsed() >= HIDE_AFTER_PAUSE) { None } else { p };
         let same = match (&self.last, &p) {
             (None, None) => true,
             (Some(a), Some(b)) => {
