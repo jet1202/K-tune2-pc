@@ -1392,7 +1392,7 @@ fn toggle_pip(ui: &AppWindow) {
         let Some(p) = pw.upgrade() else { return };
         let win = p.window();
         let size = win.size().to_logical(win.scale_factor());
-        win.set_size(slint::LogicalSize::new((size.width + dx).max(240.0), (size.height + dy).max(96.0)));
+        win.set_size(slint::LogicalSize::new((size.width + dx).max(240.0), (size.height + dy).max(40.0)));
     });
     pip.window().on_close_requested(move || {
         close_later();

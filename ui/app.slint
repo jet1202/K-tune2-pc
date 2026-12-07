@@ -2178,7 +2178,7 @@ export component PipWindow inherits Window {
     preferred-width: 380px;
     preferred-height: 124px;
     min-width: 240px;
-    min-height: 96px;
+    min-height: 40px;
     background: Theme.bar;
     default-font-size: 13px;
 
@@ -2225,10 +2225,16 @@ export component PipWindow inherits Window {
     // Everything scales with the window so the controls always fit. The layout was designed
     // for 360x124 (wide) and 280 px wide (square); `k` is the zoom against that.
     property <float> k: max(0.6, min(2.5, root.big ? root.width / 280px : min(root.width / 360px, root.height / 124px)));
+    // Very wide and low: everything on one row (designed for 56 px high, about 330 px wide).
+    property <bool> strip: !root.big && (root.width >= root.height * 5 || root.height < 90px);
+    property <float> ks: max(0.5, min(3, min(root.height / 56px, root.width / 330px)));
+    // Room for the seek bar inside the row; otherwise it runs along the bottom edge.
+    property <bool> strip-seek: root.width >= 600px * root.ks;
+    property <bool> strip-time: root.width >= 430px * root.ks;
     // Very narrow: drop the time so the buttons keep their size.
     property <bool> show-time: root.width >= 300px * root.k;
 
-    VerticalLayout {
+    if !root.strip: VerticalLayout {
         x: 0; y: 0; width: root.width; height: root.height;
         padding: 10px * root.k; padding-bottom: 4px * root.k;
         padding-right: root.big ? 10px * root.k : 34px * root.k;
@@ -2271,7 +2277,55 @@ export component PipWindow inherits Window {
         }
     }
 
-    IconButton {
+    if root.strip: HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        padding-left: 6px * root.ks; padding-right: 12px + 4px * root.ks;
+        padding-top: 4px * root.ks; padding-bottom: root.strip-seek ? 4px * root.ks : 8px * root.ks;
+        spacing: 8px * root.ks;
+        VerticalLayout {
+            alignment: center;
+            Art { width: 44px * root.ks; height: self.width; source: root.art; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1; min-width: 50px * root.ks; spacing: 1px * root.ks; alignment: center;
+            Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 13px * root.ks; font-weight: 700; overflow: elide; }
+            Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 11px * root.ks; overflow: elide; }
+        }
+        HorizontalLayout {
+            alignment: center; spacing: 2px * root.ks;
+            VerticalLayout { alignment: center; IconButton { kind: IconKind.prev; size: 32px * root.ks; clicked => { root.prev(); } } }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    kind: root.paused ? IconKind.play : IconKind.pause; size: 32px * root.ks;
+                    base: Theme.text; tint: Theme.bg;
+                    clicked => { root.toggle(); }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { kind: IconKind.next; size: 32px * root.ks; clicked => { root.next(); } } }
+        }
+        if root.strip-seek: SeekBar {
+            horizontal-stretch: 2;
+            thickness: 3px * root.ks; fill-color: Theme.seek;
+            ratio: root.ratio;
+            committed(r) => { root.seek(r); }
+        }
+        if root.strip-time: Text {
+            text: root.time-text; color: Theme.subtext; font-size: 11px * root.ks;
+            vertical-alignment: center;
+        }
+        VerticalLayout { alignment: center; IconButton { kind: IconKind.open; size: 28px * root.ks; tint: Theme.subtext; clicked => { root.restore(); } } }
+        VerticalLayout { alignment: center; IconButton { kind: IconKind.close; size: 28px * root.ks; tint: Theme.text; clicked => { root.close-pip(); } } }
+    }
+    // Narrow strip: a thin seek bar along the bottom edge.
+    if root.strip && !root.strip-seek: SeekBar {
+        x: 0; y: root.height - self.height; width: root.width; height: 8px * root.ks;
+        thickness: 2px * root.ks; fill-color: Theme.seek;
+        ratio: root.ratio;
+        committed(r) => { root.seek(r); }
+    }
+
+    if !root.strip: IconButton {
         x: root.width - self.width - 4px * root.k; y: 4px * root.k;
         kind: IconKind.close; size: 28px * root.k; tint: Theme.text; base: Theme.bg.with-alpha(0.45);
         clicked => { root.close-pip(); }
