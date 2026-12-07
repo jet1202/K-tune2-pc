@@ -223,13 +223,14 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                 let r = CookieJar::load_from(&account_cookie_path(&accounts.active))
                     .ok_or_else(|| "保存されたログイン情報を読み込めません。".to_string())
                     .and_then(|jar| Client::new(&jar))
-                    .and_then(|c| c.account_name().map(|n| (c, n)));
+                    .and_then(|c| c.account_info().map(|n| (c, n)));
                 match r {
-                    Ok((c, name)) => {
+                    Ok((c, (name, photo))) => {
                         let active = accounts.active.clone();
                         if let Some(a) = accounts.accounts.iter_mut().find(|a| a.id == active) {
-                            if a.name != name {
+                            if a.name != name || a.photo != photo {
                                 a.name = name.clone();
+                                a.photo = photo;
                                 accounts.save();
                             }
                         }
@@ -247,7 +248,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
             // Add (or refresh) an account from new cookies and make it active.
             let add_account = |jar: CookieJar, accounts: &mut Accounts, client: &mut Option<Client>| -> Result<(), String> {
                 let c = Client::new(&jar)?;
-                let name = c.account_name()?;
+                let (name, photo) = c.account_info()?;
                 let id = accounts
                     .accounts
                     .iter()
@@ -258,9 +259,12 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         while accounts.accounts.iter().any(|a| a.id == id) {
                             id.push('x');
                         }
-                        accounts.accounts.push(Account { id: id.clone(), name: name.clone() });
+                        accounts.accounts.push(Account { id: id.clone(), name: name.clone(), photo: String::new() });
                         id
                     });
+                if let Some(a) = accounts.accounts.iter_mut().find(|a| a.id == id) {
+                    a.photo = photo;
+                }
                 jar.save_to(&account_cookie_path(&id))?;
                 accounts.set_active(&id);
                 *client = Some(c);
@@ -342,7 +346,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                                 load_lists(&client);
                             }
                         } else if let Some(c) = &client {
-                            let name = c.account_name().unwrap_or_default();
+                            let name = c.account_info().map(|i| i.0).unwrap_or_default();
                             post(UiMsg::LoggedIn { name, accounts: accounts.clone() });
                         }
                     }

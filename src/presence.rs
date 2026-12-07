@@ -1,0 +1,142 @@
+//! Discord Rich Presence ("Listening to K-tune") over Discord's local IPC.
+//!
+//! Runs on its own thread: connecting blocks and Discord may start or quit at any time.
+
+use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+const APP_ID: &str = "1578699567506002021";
+const RETRY: Duration = Duration::from_secs(20);
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Playing {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub art_url: String,
+    pub paused: bool,
+    /// Unix ms when the song (virtually) started, i.e. now - position.
+    pub start_ms: i64,
+    /// Unix ms when it ends (0 = unknown).
+    pub end_ms: i64,
+}
+
+pub struct Presence {
+    tx: Sender<Option<Playing>>,
+    last: Option<Playing>,
+}
+
+impl Presence {
+    pub fn spawn() -> Self {
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("discord".into())
+            .spawn(move || run(rx))
+            .expect("spawn discord thread");
+        Presence { tx, last: None }
+    }
+
+    /// Sends the state when it changed meaningfully (timestamps drift by < 2 s are ignored).
+    pub fn update(&mut self, p: Option<Playing>) {
+        let same = match (&self.last, &p) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.video_id == b.video_id
+                    && a.paused == b.paused
+                    && a.title == b.title
+                    && a.art_url == b.art_url
+                    && (a.start_ms - b.start_ms).abs() < 2000
+                    && (a.end_ms - b.end_ms).abs() < 2000
+            }
+            _ => false,
+        };
+        if !same {
+            self.last = p.clone();
+            let _ = self.tx.send(p);
+        }
+    }
+}
+
+fn activity(p: &Playing) -> Activity<'_> {
+    // Discord needs at least 2 characters per field.
+    let pad = |s: &str| if s.chars().count() < 2 { format!("{s}  ") } else { s.to_string() };
+    let url = format!("https://music.youtube.com/watch?v={}", p.video_id);
+    let mut assets = Assets::new();
+    if p.art_url.starts_with("https://") {
+        assets = assets.large_image(p.art_url.clone());
+    }
+    let large_text = if p.album.is_empty() { p.title.clone() } else { p.album.clone() };
+    assets = assets.large_text(pad(&large_text));
+    let mut a = Activity::new()
+        .activity_type(ActivityType::Listening)
+        .status_display_type(StatusDisplayType::Details)
+        .details(pad(&p.title))
+        .state(pad(&if p.paused { format!("{}（一時停止中）", p.artist) } else { p.artist.clone() }))
+        .assets(assets)
+        .buttons(vec![Button::new("YouTube Music で聴く", url)]);
+    if !p.paused {
+        let mut ts = Timestamps::new().start(p.start_ms);
+        if p.end_ms > p.start_ms {
+            ts = ts.end(p.end_ms);
+        }
+        a = a.timestamps(ts);
+    }
+    a
+}
+
+fn run(rx: Receiver<Option<Playing>>) {
+    let mut client: Option<DiscordIpcClient> = None;
+    let mut want: Option<Playing> = None;
+    let mut dirty = false;
+    let mut next_try = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(p) => {
+                want = p;
+                dirty = true;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if !dirty {
+            continue;
+        }
+        if client.is_none() {
+            // Nothing to show and not connected: nothing to clear either.
+            if want.is_none() {
+                dirty = false;
+                continue;
+            }
+            if Instant::now() < next_try {
+                continue;
+            }
+            let mut c = DiscordIpcClient::new(APP_ID);
+            if c.connect().is_ok() {
+                client = Some(c);
+            } else {
+                next_try = Instant::now() + RETRY;
+                continue;
+            }
+        }
+        let c = client.as_mut().unwrap();
+        let r = match &want {
+            Some(p) => c.set_activity(activity(p)),
+            None => c.clear_activity(),
+        };
+        if r.is_ok() {
+            dirty = false;
+        } else {
+            // Discord was closed; reconnect later.
+            let _ = c.close();
+            client = None;
+            next_try = Instant::now() + RETRY;
+        }
+    }
+    if let Some(mut c) = client {
+        let _ = c.clear_activity();
+        let _ = c.close();
+    }
+}

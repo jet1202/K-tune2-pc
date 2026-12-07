@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct Account {
     pub id: String,
     pub name: String,
+    /// Profile picture URL.
+    pub photo: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -38,6 +41,12 @@ pub struct Settings {
     /// After the last queued song: 0 = stop, 1 = repeat the queue, 2 = play similar songs.
     pub end_action: i32,
     pub repeat_one: bool,
+    /// Left menu expanded (desktop layout).
+    pub sidebar_open: bool,
+    /// Discord Rich Presence.
+    pub discord: bool,
+    /// Windows: the close button hides the window into the tray.
+    pub close_to_tray: bool,
 }
 
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -56,6 +65,9 @@ impl Default for Settings {
             volume: 80.0,
             end_action: 2,
             repeat_one: false,
+            sidebar_open: true,
+            discord: true,
+            close_to_tray: true,
         }
     }
 }
@@ -114,7 +126,7 @@ impl Accounts {
             let dst = account_cookie_path(&id);
             let _ = std::fs::create_dir_all(dst.parent().unwrap());
             if std::fs::rename(&legacy, &dst).is_ok() {
-                a.accounts.push(Account { id: id.clone(), name: String::new() });
+                a.accounts.push(Account { id: id.clone(), ..Default::default() });
                 a.active = id;
                 a.save();
             }

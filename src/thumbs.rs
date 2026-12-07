@@ -24,6 +24,8 @@ pub enum ThumbTarget {
     Art { token: u64 },
     /// Playlist page header.
     Header { gen: u64 },
+    /// Account profile picture (accounts list row).
+    Account { gen: u64, index: usize },
 }
 
 struct Job {

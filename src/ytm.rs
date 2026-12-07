@@ -128,13 +128,19 @@ impl Client {
         }
     }
 
-    /// Returns the account display name; fails when the cookies are not logged in.
-    pub fn account_name(&self) -> Result<String, String> {
+    /// Returns the account display name and photo URL; fails when the cookies are not logged in.
+    pub fn account_info(&self) -> Result<(String, String), String> {
         let v = self.post("account/account_menu", json!({}), "")?;
         let hdr = find_key(&v, "activeAccountHeaderRenderer")
             .ok_or("ログインできませんでした（Cookie が無効か期限切れです）。")?;
         let name = runs_text(&hdr["accountName"]);
-        Ok(if name.is_empty() { "YouTube Music".into() } else { name })
+        let photo = hdr["accountPhoto"]["thumbnails"]
+            .as_array()
+            .and_then(|a| a.last())
+            .and_then(|t| t["url"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        Ok((if name.is_empty() { "YouTube Music".into() } else { name }, photo))
     }
 
     pub fn library_playlists(&self) -> Result<Vec<Playlist>, String> {

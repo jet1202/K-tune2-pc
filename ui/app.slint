@@ -15,6 +15,8 @@ export struct TrackItem {
     album: string,
     duration: string,
     thumb: image,
+    // queue only: first autoplay song (draws a separator above it)
+    divider: bool,
 }
 
 export struct HomeCard {
@@ -40,11 +42,18 @@ export struct AccountItem {
     id: string,
     name: string,
     active: bool,
+    photo: image,
+}
+
+export struct DetailItem {
+    label: string,
+    value: string,
+    header: bool,
 }
 
 export enum IconKind {
     play, pause, next, prev, back, forward, down, up, volume, note, logout, refresh, home, search, library, more,
-    shuffle, repeat, repeat-one, pin, close, drag, lyrics, device, queue, comment, account, settings, add, delete
+    shuffle, repeat, repeat-one, pin, close, drag, lyrics, device, queue, comment, account, settings, add, delete, menu, info, dedupe, pip, open
 }
 
 export global Theme {
@@ -72,6 +81,7 @@ export global AppState {
     in-out property <bool> adding-account: false;
     in-out property <bool> busy: false;
     in-out property <string> account-name;
+    in-out property <image> account-photo;
     in-out property <[AccountItem]> accounts;
     in-out property <string> status;
     in-out property <string> toast;
@@ -79,6 +89,7 @@ export global AppState {
     // navigation
     in-out property <int> page: 0;
     in-out property <int> back-page: 0;
+    in-out property <bool> sidebar-open: true;
 
     // home / library / sidebar
     in-out property <[HomeShelf]> home;
@@ -125,8 +136,10 @@ export global AppState {
     in-out property <bool> np-open: false;
     in-out property <int> np-tab: 0;
     in-out property <bool> full-player: false;
-    // portrait sheet over the full player: 0 none, 1 queue, 2 lyrics, 3 comments
+    // desktop right panel: 0 queue, 1 lyrics, 2 comments, 3 details
+    // portrait sheet over the full player: 0 none, 1 queue, 2 lyrics, 3 comments, 4 details
     in-out property <int> sheet: 0;
+    in-out property <[DetailItem]> details;
     in-out property <string> lyrics-text;
     in-out property <string> lyrics-source;
     in-out property <bool> lyrics-loading: false;
@@ -147,6 +160,10 @@ export global AppState {
     in-out property <int> end-action: 2;
     in-out property <bool> repeat-one: false;
     in-out property <string> download-dir;
+    in-out property <bool> discord: true;
+    in-out property <bool> close-to-tray: true;
+    in-out property <bool> is-windows: false;
+    in-out property <bool> pip-open: false;
 
     // popup menu
     in-out property <bool> menu-open: false;
@@ -187,6 +204,10 @@ export global AppState {
     callback queue-remove(int);
     callback queue-shuffle();
     callback queue-clear();
+    callback queue-dedupe();
+    callback toggle-pip();
+    callback want-details();
+    callback set-sidebar-open(bool);
     callback set-repeat-one(bool);
     callback set-end-action(int);
     callback want-lyrics();
@@ -206,10 +227,13 @@ export global AppState {
         self.menu-open = true;
     }
 
+    // The back button returns to `back-page`: the last main page (home / search / library).
     public function go(p: int) {
         self.np-open = false;
-        if (p != 3) {
+        if (p <= 2) {
             self.back-page = p;
+        } else if (p >= 4 && self.page <= 2) {
+            self.back-page = self.page;
         }
         self.page = p;
     }
@@ -250,6 +274,11 @@ component Icon inherits Rectangle {
         root.kind == IconKind.account ? "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" :
         root.kind == IconKind.settings ? "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z" :
         root.kind == IconKind.add ? "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" :
+        root.kind == IconKind.pip ? "M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z" :
+        root.kind == IconKind.open ? "M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" :
+        root.kind == IconKind.menu ? "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" :
+        root.kind == IconKind.info ? "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" :
+        root.kind == IconKind.dedupe ? "M14 10H3v2h11v-2zm0-4H3v2h11V6zM3 16h7v-2H3v2zm11.41 6L17 19.41 19.59 22 21 20.59 18.41 18 21 15.41 19.59 14 17 16.59 14.41 14 13 15.41 15.59 18 13 20.59 14.41 22z" :
         "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
     Path {
         width: root.width; height: root.height; viewbox-width: 24; viewbox-height: 24; fill: root.tint;
@@ -372,6 +401,20 @@ component Art inherits Rectangle {
     Image { width: root.width; height: root.height; source: root.source; image-fit: cover; }
 }
 
+component Avatar inherits Rectangle {
+    in property <image> source;
+    in property <bool> highlight;
+    border-radius: self.width / 2;
+    clip: true;
+    if root.source.width == 0: Icon {
+        kind: IconKind.account; width: root.width; height: root.height;
+        tint: root.highlight ? Theme.accent : Theme.subtext;
+    }
+    if root.source.width > 0: Image {
+        width: root.width; height: root.height; source: root.source; image-fit: cover;
+    }
+}
+
 component SectionTitle inherits Text {
     font-size: 18px;
     font-weight: 700;
@@ -387,14 +430,33 @@ component TrackRow inherits Rectangle {
     in property <bool> current;
     in property <bool> queue-mode;
     callback clicked();
-    height: 56px;
-    background: root.current ? Theme.surface2 : ta.has-hover ? Theme.hover : transparent;
-    opacity: root.queue-mode && AppState.drag-from == root.index ? 0.4 : 1;
+    property <length> row-h: 56px;
+    property <length> sep-h: root.queue-mode && root.item.divider ? 34px : 0px;
+    height: root.row-h + root.sep-h;
+    if root.sep-h > 0: HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.sep-h;
+        padding-left: 12px; padding-right: 12px; spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 16px; height: 1px; background: Theme.subtext.with-alpha(0.5); }
+        }
+        Text { text: "おすすめの曲"; color: Theme.subtext; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1;
+            Rectangle { height: 1px; background: Theme.subtext.with-alpha(0.5); }
+        }
+    }
+    Rectangle {
+        x: 0; y: root.sep-h; width: root.width; height: root.row-h;
+        background: root.current ? Theme.surface2 : ta.has-hover ? Theme.hover : transparent;
+    }
     ta := TouchArea {
-        width: root.width; height: root.height;
+        x: 0; y: root.sep-h; width: root.width; height: root.row-h;
         clicked => { root.clicked(); }
     }
     HorizontalLayout {
+        x: 0; y: root.sep-h; width: root.width; height: root.row-h;
+        opacity: root.queue-mode && AppState.drag-from == root.index ? 0.4 : 1;
         padding-left: 8px; padding-right: 4px; spacing: 10px;
         if root.queue-mode: Rectangle {
             width: 28px;
@@ -416,7 +478,7 @@ component TrackRow inherits Rectangle {
                 moved => {
                     if (self.pressed && AppState.drag-from >= 0) {
                         AppState.drag-to = max(0, min(AppState.queue.length - 1,
-                            root.index + round((self.mouse-y - self.pressed-y) / root.height)));
+                            root.index + round((self.mouse-y - self.pressed-y) / root.row-h)));
                     }
                 }
             }
@@ -466,7 +528,7 @@ component TrackRow inherits Rectangle {
     // Drop position indicator while reordering the queue.
     if root.queue-mode && AppState.drag-from >= 0 && AppState.drag-to == root.index && AppState.drag-from != root.index: Rectangle {
         x: 0;
-        y: AppState.drag-to > AppState.drag-from ? root.height - 2px : 0;
+        y: AppState.drag-to > AppState.drag-from ? root.height - 2px : root.sep-h;
         width: root.width; height: 2px;
         background: Theme.accent;
     }
@@ -520,6 +582,7 @@ component PlaylistRow inherits Rectangle {
     in property <PlaylistItem> item;
     in property <bool> selected;
     in property <length> art-size: 40px;
+    in property <bool> art-only;
     callback clicked();
     height: root.art-size + 16px;
     border-radius: 6px;
@@ -527,12 +590,12 @@ component PlaylistRow inherits Rectangle {
     HorizontalLayout {
         padding: 8px; spacing: 12px;
         Art { width: root.art-size; height: root.art-size; source: root.item.thumb; }
-        VerticalLayout {
+        if !root.art-only: VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
             Text { text: root.item.title; color: Theme.text; overflow: elide; font-size: 14px; }
             Text { text: root.item.subtitle; color: Theme.subtext; overflow: elide; font-size: 12px; }
         }
-        if root.item.pinned: VerticalLayout {
+        if root.item.pinned && !root.art-only: VerticalLayout {
             alignment: center;
             Icon { kind: IconKind.pin; width: 14px; height: 14px; tint: Theme.subtext; }
         }
@@ -824,6 +887,18 @@ component SettingsPage inherits Rectangle {
                 Button { text: "リセット"; enabled: AppState.eq-enabled; clicked => { AppState.eq-reset(); } }
             }
             Rectangle { height: 8px; }
+            SectionTitle { text: "アプリ"; font-size: 15px; color: Theme.accent; }
+            SettingRow {
+                title: "Discord に再生中の曲を表示";
+                note: "Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。";
+                Switch { checked <=> AppState.discord; toggled => { AppState.settings-changed(); } }
+            }
+            if AppState.is-windows: SettingRow {
+                title: "× で閉じたときにトレイに格納する";
+                note: "ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。";
+                Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }
+            }
+            Rectangle { height: 8px; }
             SectionTitle { text: "ダウンロード"; font-size: 15px; color: Theme.accent; }
             Text { text: "保存先: " + AppState.download-dir; color: Theme.subtext; wrap: word-wrap; font-size: 12px; }
             Rectangle { height: 24px; }
@@ -844,7 +919,7 @@ component AccountsPage inherits Rectangle {
                 padding-left: 14px; padding-right: 10px; spacing: 10px;
                 VerticalLayout {
                     alignment: center;
-                    Icon { kind: IconKind.account; width: 32px; height: 32px; tint: a.active ? Theme.accent : Theme.subtext; }
+                    Avatar { width: 36px; height: 36px; source: a.photo; highlight: a.active; }
                 }
                 VerticalLayout {
                     alignment: center; horizontal-stretch: 1; spacing: 2px;
@@ -893,10 +968,11 @@ component QueuePanel inherits Rectangle {
         }
         HorizontalLayout {
             padding-left: 12px; padding-right: 8px; padding-bottom: 6px; spacing: 8px;
-            Text { text: "キューの終了後"; color: Theme.subtext; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+            PillButton { text: "重複を削除"; icon: IconKind.dedupe; height: 32px; clicked => { AppState.queue-dedupe(); } }
+            Rectangle { horizontal-stretch: 1; }
             ComboBox {
-                width: 190px;
-                model: ["停止する", "キューを繰り返す", "おすすめの曲を再生"];
+                width: 180px;
+                model: ["終了後に停止", "キューを繰り返す", "おすすめの曲を再生"];
                 current-index <=> AppState.end-action;
                 selected => { AppState.set-end-action(self.current-index); }
             }
@@ -958,6 +1034,36 @@ component CommentsPanel inherits Rectangle {
     }
 }
 
+component DetailsPanel inherits Rectangle {
+    property <string> vid: AppState.now-vid;
+    changed vid => { AppState.want-lyrics(); AppState.want-details(); }
+    init => { AppState.want-lyrics(); AppState.want-details(); }
+    // Stream format, lyrics and loudness arrive later; keep the values fresh.
+    Timer {
+        interval: 2s;
+        running: true;
+        triggered => { AppState.want-details(); }
+    }
+    ListView {
+        width: root.width; height: root.height;
+        for d in AppState.details: HorizontalLayout {
+            padding-left: 16px; padding-right: 16px;
+            padding-top: d.header ? 16px : 4px; padding-bottom: d.header ? 4px : 4px;
+            spacing: 12px;
+            if d.header: Text {
+                text: d.label; color: Theme.text; font-size: 13px; font-weight: 700; wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            if !d.header: Text {
+                text: d.label; color: Theme.subtext; font-size: 12px; width: 110px; wrap: word-wrap;
+            }
+            if !d.header: Text {
+                text: d.value; color: Theme.text; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
 component Tab inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -1010,6 +1116,10 @@ component NowPlaying inherits Rectangle {
             HorizontalLayout {
                 alignment: center; spacing: 8px;
                 PillButton {
+                    text: "詳細"; icon: IconKind.info; active: AppState.np-tab == 3;
+                    clicked => { AppState.np-tab = 3; }
+                }
+                PillButton {
                     text: "歌詞"; icon: IconKind.lyrics; active: AppState.np-tab == 1;
                     clicked => { AppState.np-tab = 1; }
                 }
@@ -1026,6 +1136,7 @@ component NowPlaying inherits Rectangle {
                     Tab { text: "次の曲"; active: AppState.np-tab == 0; clicked => { AppState.np-tab = 0; } }
                     Tab { text: "歌詞"; active: AppState.np-tab == 1; clicked => { AppState.np-tab = 1; } }
                     Tab { text: "コメント"; active: AppState.np-tab == 2; clicked => { AppState.np-tab = 2; } }
+                    Tab { text: "詳細"; active: AppState.np-tab == 3; clicked => { AppState.np-tab = 3; } }
                 }
                 Rectangle { height: 1px; background: Theme.surface2; }
                 Rectangle {
@@ -1033,6 +1144,7 @@ component NowPlaying inherits Rectangle {
                     if AppState.np-tab == 0: QueuePanel { }
                     if AppState.np-tab == 1: LyricsPanel { }
                     if AppState.np-tab == 2: CommentsPanel { }
+                    if AppState.np-tab == 3: DetailsPanel { }
                 }
             }
         }
@@ -1079,11 +1191,16 @@ component VolumeControl inherits HorizontalLayout {
     }
 }
 
-component AccountButton inherits IconButton {
-    kind: IconKind.account;
-    size: 36px;
-    clicked => {
-        AppState.open-menu(2, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y + self.height);
+component AccountButton inherits Rectangle {
+    width: 36px; height: 36px;
+    border-radius: 18px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    Avatar { width: 28px; height: 28px; source: AppState.account-photo; highlight: true; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            AppState.open-menu(2, 0, 0, root.absolute-position.x + root.width, root.absolute-position.y + root.height);
+        }
     }
 }
 
@@ -1093,6 +1210,7 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <IconKind> icon;
     in property <bool> active;
+    in property <bool> collapsed;
     callback clicked();
     height: 42px;
     border-radius: 8px;
@@ -1103,7 +1221,7 @@ component NavItem inherits Rectangle {
             alignment: center;
             Icon { kind: root.icon; width: 22px; height: 22px; tint: root.active ? Theme.text : Theme.subtext; }
         }
-        Text {
+        if !root.collapsed: Text {
             text: root.text; vertical-alignment: center; font-size: 14px;
             font-weight: root.active ? 700 : 400;
             color: root.active ? Theme.text : Theme.subtext;
@@ -1112,32 +1230,41 @@ component NavItem inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// Collapsed: a narrow rail with icons and playlist art only.
 component Sidebar inherits Rectangle {
+    property <bool> collapsed: !AppState.sidebar-open;
     background: Theme.panel;
+    clip: true;
     VerticalLayout {
         padding: 8px; spacing: 2px;
         HorizontalLayout {
-            padding: 8px; padding-bottom: 12px;
-            Text { text: "K-tune"; font-size: 20px; font-weight: 800; color: Theme.text; }
+            height: 44px; padding-left: 2px; padding-bottom: 8px; spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                IconButton { kind: IconKind.menu; size: 40px; clicked => { AppState.set-sidebar-open(!AppState.sidebar-open); } }
+            }
+            if !root.collapsed: Text { text: "K-tune"; font-size: 20px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
         }
-        NavItem { text: "ホーム"; icon: IconKind.home; active: AppState.page == 0; clicked => { AppState.go(0); } }
-        NavItem { text: "検索"; icon: IconKind.search; active: AppState.page == 1; clicked => { AppState.go(1); } }
-        NavItem { text: "ライブラリ"; icon: IconKind.library; active: AppState.page == 2; clicked => { AppState.go(2); } }
+        NavItem { text: "ホーム"; icon: IconKind.home; collapsed: root.collapsed; active: AppState.page == 0; clicked => { AppState.go(0); } }
+        NavItem { text: "検索"; icon: IconKind.search; collapsed: root.collapsed; active: AppState.page == 1; clicked => { AppState.go(1); } }
+        NavItem { text: "ライブラリ"; icon: IconKind.library; collapsed: root.collapsed; active: AppState.page == 2; clicked => { AppState.go(2); } }
         Rectangle { height: 1px; background: Theme.surface2; }
-        HorizontalLayout {
+        if !root.collapsed: HorizontalLayout {
             padding: 8px; padding-top: 12px;
             Text { text: "最近再生したプレイリスト"; color: Theme.subtext; font-size: 12px; overflow: elide; }
         }
+        if root.collapsed: Rectangle { height: 6px; }
         ListView {
             vertical-stretch: 1;
             for p in AppState.recent: PlaylistRow {
                 item: p;
                 art-size: 36px;
+                art-only: root.collapsed;
                 selected: AppState.page == 3 && p.id == AppState.pl-id;
                 clicked => { AppState.open-playlist(p.id, p.title); }
             }
         }
-        if AppState.recent.length == 0: Text {
+        if AppState.recent.length == 0 && !root.collapsed: Text {
             text: "まだありません"; color: Theme.subtext; font-size: 12px; horizontal-alignment: center;
         }
     }
@@ -1195,6 +1322,14 @@ component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
+                    kind: IconKind.pip;
+                    tint: AppState.pip-open ? Theme.accent : Theme.subtext;
+                    clicked => { AppState.toggle-pip(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
                     kind: AppState.np-open ? IconKind.down : IconKind.up;
                     clicked => { if (AppState.has-media) { AppState.np-open = !AppState.np-open; } }
                 }
@@ -1220,7 +1355,7 @@ component DesktopView inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             vertical-stretch: 1;
-            Sidebar { width: root.compact ? 210px : 250px; }
+            Sidebar { width: !AppState.sidebar-open ? 68px : root.compact ? 210px : 250px; }
             VerticalLayout {
                 horizontal-stretch: 1;
                 HorizontalLayout {
@@ -1334,6 +1469,11 @@ component FullPlayer inherits Rectangle {
             IconButton { kind: IconKind.down; size: 40px; clicked => { AppState.full-player = false; } }
             Rectangle { horizontal-stretch: 1; }
             IconButton {
+                kind: IconKind.pip; size: 40px;
+                tint: AppState.pip-open ? Theme.accent : Theme.text;
+                clicked => { AppState.toggle-pip(); }
+            }
+            IconButton {
                 kind: IconKind.more; size: 40px;
                 clicked => {
                     AppState.open-menu(0, 3, AppState.queue-now,
@@ -1389,7 +1529,8 @@ component FullPlayer inherits Rectangle {
         VolumeControl { }
         HorizontalLayout {
             height: 56px;
-            OptionButton { horizontal-stretch: 1; text: "歌詞"; icon: IconKind.lyrics; clicked => { AppState.sheet = 2; } }
+            OptionButton { horizontal-stretch: 1; text: "詳細"; icon: IconKind.info; clicked => { AppState.sheet = 4; } }
+            OptionButton { horizontal-stretch: 1; text: "コメント"; icon: IconKind.comment; clicked => { AppState.sheet = 3; } }
             OptionButton {
                 horizontal-stretch: 1; text: "再生デバイス"; icon: IconKind.device;
                 clicked => {
@@ -1397,8 +1538,8 @@ component FullPlayer inherits Rectangle {
                     AppState.open-menu(3, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y);
                 }
             }
+            OptionButton { horizontal-stretch: 1; text: "歌詞"; icon: IconKind.lyrics; clicked => { AppState.sheet = 2; } }
             OptionButton { horizontal-stretch: 1; text: "再生キュー"; icon: IconKind.queue; clicked => { AppState.sheet = 1; } }
-            OptionButton { horizontal-stretch: 1; text: "コメント"; icon: IconKind.comment; clicked => { AppState.sheet = 3; } }
         }
     }
 }
@@ -1407,7 +1548,7 @@ component Sheet inherits Rectangle {
     background: #00000080;
     TouchArea { clicked => { AppState.sheet = 0; } }
     Rectangle {
-        x: 0; y: root.height * 0.12;
+        x: 0; y: min(40px, root.height * 0.05);
         width: root.width; height: root.height - self.y;
         border-radius: 14px;
         background: Theme.surface;
@@ -1417,7 +1558,7 @@ component Sheet inherits Rectangle {
             HorizontalLayout {
                 height: 48px; padding-left: 16px; padding-right: 8px;
                 Text {
-                    text: AppState.sheet == 1 ? "再生キュー" : AppState.sheet == 2 ? "歌詞" : "コメント";
+                    text: AppState.sheet == 1 ? "再生キュー" : AppState.sheet == 2 ? "歌詞" : AppState.sheet == 3 ? "コメント" : "詳細";
                     font-size: 16px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1;
                 }
                 VerticalLayout {
@@ -1430,6 +1571,7 @@ component Sheet inherits Rectangle {
                 if AppState.sheet == 1: QueuePanel { }
                 if AppState.sheet == 2: LyricsPanel { }
                 if AppState.sheet == 3: CommentsPanel { }
+                if AppState.sheet == 4: DetailsPanel { }
             }
         }
     }
@@ -1671,6 +1813,85 @@ export component AppWindow inherits Window {
             width: parent.width - 32px;
             text: AppState.toast; color: Theme.text; font-size: 13px;
             overflow: elide; horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ picture-in-picture
+
+// Small always-on-top player. A separate window has its own globals, so Rust copies the
+// playback state into these properties.
+export component PipWindow inherits Window {
+    title: "K-tune ミニプレイヤー";
+    icon: @image-url("../assets/icon.png");
+    always-on-top: true;
+    preferred-width: 380px;
+    preferred-height: 124px;
+    min-width: 240px;
+    min-height: 96px;
+    background: Theme.bar;
+    default-font-size: 13px;
+
+    in property <image> art;
+    in property <string> song;
+    in property <string> artist;
+    in property <bool> paused: true;
+    in property <bool> loading;
+    in property <float> ratio;
+    in property <string> time-text;
+    callback toggle();
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback restore();
+
+    // Roughly square window: the jacket becomes the background.
+    property <bool> big: root.height >= root.width * 0.75;
+
+    if root.big: Image {
+        width: root.width; height: root.height;
+        source: root.art; image-fit: cover;
+    }
+    if root.big: Rectangle {
+        width: root.width; height: root.height;
+        background: @linear-gradient(180deg, #00000000 35%, #000000d0 100%);
+    }
+
+    VerticalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        padding: 10px; padding-bottom: 4px; spacing: 6px;
+        if root.big: Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 12px;
+            if !root.big: Art {
+                width: min(root.height - 34px, 84px); height: self.width;
+                source: root.art;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1; spacing: 2px; alignment: center;
+                Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 14px; font-weight: 700; overflow: elide; }
+                Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 12px; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    IconButton { kind: IconKind.prev; size: 34px; clicked => { root.prev(); } }
+                    IconButton {
+                        kind: root.paused ? IconKind.play : IconKind.pause; size: 34px;
+                        base: Theme.text; tint: #000000;
+                        clicked => { root.toggle(); }
+                    }
+                    IconButton { kind: IconKind.next; size: 34px; clicked => { root.next(); } }
+                    Text {
+                        text: root.time-text; color: Theme.subtext; font-size: 11px;
+                        vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1;
+                    }
+                    IconButton { kind: IconKind.open; size: 30px; tint: Theme.subtext; clicked => { root.restore(); } }
+                }
+            }
+        }
+        SeekBar {
+            height: 12px; thickness: 3px; fill-color: Theme.accent;
+            ratio: root.ratio;
+            committed(r) => { root.seek(r); }
         }
     }
 }

@@ -2,9 +2,12 @@
 
 mod auth;
 mod mpv;
+mod presence;
 mod resolver;
 mod store;
 mod thumbs;
+#[cfg(windows)]
+mod tray;
 mod worker;
 mod ytm;
 
@@ -29,6 +32,7 @@ const PLAYLIST_THUMB: u32 = 112;
 const HOME_THUMB: u32 = 160;
 const HEADER_THUMB: u32 = 264;
 const ART_SIZE: u32 = 544;
+const AVATAR: u32 = 72;
 /// Maximum number of decoded row thumbnails kept per list.
 const MAX_ROW_THUMBS: usize = 300;
 const MAX_IMAGE_CACHE: usize = 400;
@@ -75,6 +79,8 @@ impl Default for LazyList {
 struct QItem {
     uid: u64,
     track: Track,
+    /// Added by autoplay ("similar songs").
+    auto: bool,
 }
 
 /// UI-thread state (only touched from the Slint event loop).
@@ -128,6 +134,10 @@ struct State {
     mpv_paused: bool,
     position: f64,
     art_token: u64,
+    presence: presence::Presence,
+    pip: Option<PipWindow>,
+    accounts_model: Rc<VecModel<AccountItem>>,
+    accounts_gen: u64,
     toast_token: u64,
     rng: u64,
 }
@@ -149,6 +159,15 @@ fn fmt_time(sec: f64) -> SharedString {
     }
 }
 
+/// "4:56" / "1:02:03" -> seconds.
+fn parse_duration(text: &str) -> Option<f64> {
+    let mut total = 0.0;
+    for part in text.trim().split(':') {
+        total = total * 60.0 + part.trim().parse::<f64>().ok()?;
+    }
+    (total > 0.0).then_some(total)
+}
+
 fn track_item(t: &Track) -> TrackItem {
     TrackItem {
         vid: t.video_id.as_str().into(),
@@ -157,6 +176,7 @@ fn track_item(t: &Track) -> TrackItem {
         album: t.album.as_str().into(),
         duration: t.duration.as_str().into(),
         thumb: Image::default(),
+        divider: false,
     }
 }
 
@@ -357,6 +377,117 @@ fn request_loudness(s: &mut State, idx: Option<usize>) {
     }
 }
 
+fn detail(label: &str, value: impl Into<String>) -> DetailItem {
+    DetailItem { label: label.into(), value: value.into().into(), header: false }
+}
+
+fn detail_header(label: &str) -> DetailItem {
+    DetailItem { label: label.into(), value: "".into(), header: true }
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b { "オン" } else { "オフ" }
+}
+
+/// Builds the "details" panel of the now playing view.
+fn refresh_details(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let lyrics_src = g.get_lyrics_source().to_string();
+    let lyrics_loading = g.get_lyrics_loading();
+    let device = g.get_devices().row_data(g.get_device_index().max(0) as usize).map(|d| d.to_string()).unwrap_or_default();
+    let rows = with(|s| {
+        let mut v = Vec::new();
+        let Some(t) = current_track(s).cloned() else { return v };
+        let st = s.saved.settings.clone();
+        let prop = |name: &str| s.mpv.as_ref().and_then(|m| m.get_property_string(name)).filter(|x| !x.is_empty());
+
+        v.push(detail_header("曲"));
+        v.push(detail("タイトル", t.title.clone()));
+        v.push(detail("アーティスト", t.artist.clone()));
+        if !t.album.is_empty() {
+            v.push(detail("アルバム", t.album.clone()));
+        }
+        if !t.duration.is_empty() {
+            v.push(detail("長さ", t.duration.clone()));
+        }
+        v.push(detail("URL", format!("https://music.youtube.com/watch?v={}", t.video_id)));
+        if let Some(n) = s.now {
+            v.push(detail("キュー", format!("{} / {} 曲目", n + 1, s.queue.len())));
+        }
+
+        v.push(detail_header("歌詞"));
+        let lyrics = match s.lyrics.get(&t.video_id) {
+            Some(Some(_)) if !lyrics_src.is_empty() => {
+                lyrics_src.trim_start_matches("提供元:").trim_start_matches("Source:").trim().to_string()
+            }
+            Some(Some(_)) => "YouTube Music".into(),
+            Some(None) => "歌詞はありません".into(),
+            None if lyrics_loading => "取得中…".into(),
+            None => "未取得".into(),
+        };
+        v.push(detail("提供元", lyrics));
+
+        v.push(detail_header("ストリーム"));
+        let codec = prop("audio-codec-name").unwrap_or_else(|| "—".into());
+        let rate = prop("audio-params/samplerate").map(|r| format!(" / {r} Hz")).unwrap_or_default();
+        let bitrate = prop("audio-bitrate")
+            .and_then(|b| b.parse::<f64>().ok())
+            .filter(|b| *b > 0.0)
+            .map(|b| format!(" / {:.0} kbps", b / 1000.0))
+            .unwrap_or_default();
+        v.push(detail("形式", format!("{codec}{rate}{bitrate}")));
+        v.push(detail("音質の設定", ["高", "標準", "低"][quality(s) as usize]));
+        v.push(detail("チャンネル", if st.mono { "モノラル" } else { "ステレオ" }));
+        v.push(detail("再生デバイス", if device.is_empty() { "システムの既定".to_string() } else { device }));
+
+        v.push(detail_header("音量の正規化（曲ごとの音量をそろえる）"));
+        v.push(detail("状態", on_off(st.normalize)));
+        match s.loudness.get(&t.video_id) {
+            Some(Some(db)) => {
+                v.push(detail("曲のラウドネス", format!("基準より {db:+.1} dB")));
+                let gain = if st.normalize { (-db).clamp(-15.0, 6.0) } else { 0.0 };
+                v.push(detail("適用中の補正", format!("{gain:+.1} dB")));
+            }
+            Some(None) => v.push(detail("曲のラウドネス", "取得できませんでした（ログイン時のみ取得できます）")),
+            None if s.loudness_req.contains(&t.video_id) => v.push(detail("曲のラウドネス", "取得中…")),
+            None => v.push(detail("曲のラウドネス", if st.normalize { "未取得（ログインが必要です）" } else { "—" })),
+        }
+
+        v.push(detail_header("音量の一定化（曲の中の音量をそろえる）"));
+        v.push(detail("状態", on_off(st.level)));
+        if st.level {
+            let k = (st.level_strength / 100.0).clamp(0.0, 1.0);
+            let mut gs = (101.0 - k * 70.0) as i32;
+            if gs % 2 == 0 {
+                gs += 1;
+            }
+            let m = 2.0 + k * 18.0;
+            v.push(detail("強さ", format!("{:.0}%", st.level_strength)));
+            v.push(detail("平滑化の幅", format!("約 {:.1} 秒", gs as f32 * 0.1)));
+            v.push(detail("最大の増幅", format!("+{:.1} dB", 20.0 * m.log10())));
+        }
+
+        v.push(detail_header("その他の音声処理"));
+        let eq = if st.eq_enabled {
+            let bands: Vec<String> = EQ_BANDS
+                .iter()
+                .zip(&st.eq)
+                .filter(|(_, g)| g.abs() >= 0.5)
+                .map(|(f, g)| if *f >= 1000 { format!("{}k {g:+.0}", f / 1000) } else { format!("{f} {g:+.0}") })
+                .collect();
+            if bands.is_empty() { "オン（すべて 0 dB）".to_string() } else { format!("オン（{}）", bands.join(", ")) }
+        } else {
+            "オフ".into()
+        };
+        v.push(detail("イコライザー", eq));
+        v.push(detail("リミッター", if st.normalize || st.eq_enabled { "オン（クリップ防止）" } else { "オフ" }));
+        v.push(detail("1 曲リピート", on_off(st.repeat_one)));
+        v.push(detail("キュー終了後", ["停止する", "キューを繰り返す", "おすすめの曲を再生"][st.end_action.clamp(0, 2) as usize]));
+        v
+    });
+    g.set_details(ModelRc::from(Rc::new(VecModel::from(rows))));
+}
+
 fn refresh_devices(ui: &AppWindow) {
     let list = with(|s| s.mpv.as_ref().and_then(|m| m.get_property_string("audio-device-list")));
     let Some(json) = list else { return };
@@ -405,6 +536,8 @@ fn read_settings(ui: &AppWindow) {
         st.eq_enabled = g.get_eq_enabled();
         st.eq = g.get_eq().iter().collect();
         st.mono = g.get_mono();
+        st.discord = g.get_discord();
+        st.close_to_tray = g.get_close_to_tray();
         let cur = s.now;
         request_loudness(s, cur);
         apply_audio(s)
@@ -427,6 +560,10 @@ fn push_settings(ui: &AppWindow) {
     g.set_volume(st.volume);
     g.set_end_action(st.end_action);
     g.set_repeat_one(st.repeat_one);
+    g.set_sidebar_open(st.sidebar_open);
+    g.set_discord(st.discord);
+    g.set_close_to_tray(st.close_to_tray);
+    g.set_is_windows(cfg!(windows));
     g.set_download_dir(worker::download_dir().display().to_string().into());
 }
 
@@ -568,8 +705,11 @@ fn refresh_now(ui: &AppWindow) {
                 g.set_now_album(t.album.into());
                 g.set_position(0.0);
                 g.set_position_text("0:00".into());
-                g.set_duration(0.0);
-                g.set_duration_text(if t.duration.is_empty() { "0:00".into() } else { t.duration.into() });
+                // mpv's duration event may already have arrived for this file (gapless switch),
+                // so never reset to 0: start from the listed length, mpv refines it.
+                let dur = parse_duration(&t.duration).unwrap_or(0.0);
+                g.set_duration(dur as f32);
+                g.set_duration_text(fmt_time(dur));
             }
             g.set_now_art(art);
             if loading {
@@ -588,7 +728,11 @@ fn refresh_now(ui: &AppWindow) {
 
 fn rebuild_queue_model(ui: &AppWindow) {
     let (model, now) = with(|s| {
-        let items = s.queue.iter().map(|q| track_item(&q.track)).collect();
+        let mut items: Vec<TrackItem> = s.queue.iter().map(|q| track_item(&q.track)).collect();
+        // Separator above the first autoplay song that follows the user's own queue.
+        if let Some(i) = (1..s.queue.len()).find(|&i| s.queue[i].auto && !s.queue[i - 1].auto) {
+            items[i].divider = true;
+        }
         let thumbs = s.queue.iter().map(|q| q.track.thumbs.clone()).collect();
         (set_list(s, LIST_QUEUE, items, thumbs, true), s.now)
     });
@@ -622,7 +766,7 @@ fn new_items(s: &mut State, tracks: Vec<Track>) -> Vec<QItem> {
         .into_iter()
         .map(|track| {
             s.next_uid += 1;
-            QItem { uid: s.next_uid, track }
+            QItem { uid: s.next_uid, track, auto: false }
         })
         .collect()
 }
@@ -657,7 +801,13 @@ fn enqueue(ui: &AppWindow, tracks: Vec<Track>, next: bool) {
     }
     with(|s| {
         let items = new_items(s, tracks);
-        let at = if next { s.now.map(|i| i + 1).unwrap_or(0) } else { s.queue.len() };
+        let after = s.now.map(|i| i + 1).unwrap_or(0);
+        // "Add to queue" goes after the user's songs but before the autoplay ones.
+        let at = if next {
+            after
+        } else {
+            (after..s.queue.len()).find(|&i| s.queue[i].auto).unwrap_or(s.queue.len())
+        };
         s.queue.splice(at..at, items);
     });
     queue_changed(ui);
@@ -729,6 +879,7 @@ fn queue_shuffle(ui: &AppWindow) {
             }
             _ => shuffle(s, &mut q),
         }
+        q.iter_mut().for_each(|x| x.auto = false);
         s.queue = q;
     });
     queue_changed(ui);
@@ -748,6 +899,24 @@ fn queue_clear(ui: &AppWindow) {
         queue_changed(ui);
     } else {
         stop_playback(ui);
+    }
+}
+
+/// Removes repeated songs, keeping the playing one and otherwise the first occurrence.
+fn queue_dedupe(ui: &AppWindow) {
+    let removed = with(|s| {
+        let cur = s.now.map(|n| (s.queue[n].uid, s.queue[n].track.video_id.clone()));
+        let mut seen: HashSet<String> = cur.iter().map(|c| c.1.clone()).collect();
+        let before = s.queue.len();
+        s.queue.retain(|q| cur.as_ref().is_some_and(|c| c.0 == q.uid) || seen.insert(q.track.video_id.clone()));
+        s.now = cur.and_then(|c| s.queue.iter().position(|q| q.uid == c.0));
+        before - s.queue.len()
+    });
+    if removed > 0 {
+        queue_changed(ui);
+        show_toast(ui, format!("重複していた {removed} 曲を削除しました"));
+    } else {
+        show_toast(ui, "重複している曲はありません");
     }
 }
 
@@ -828,15 +997,152 @@ fn open_playlist(ui: &AppWindow, id: &str, title: &str) {
     g.set_tracks(ModelRc::from(pinned.1));
 }
 
+// ------------------------------------------------------------------ Discord / mini player / tray
+
+#[cfg(windows)]
+thread_local! {
+    static TRAY: RefCell<Option<tray::Tray>> = const { RefCell::new(None) };
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Runs twice a second: pushes the playback state to Discord, the mini player and the tray.
+fn sync_outputs(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let has = g.get_has_media();
+    let paused = g.get_paused();
+    let pos = g.get_position() as f64;
+    let dur = g.get_duration() as f64;
+    let title = g.get_now_title().to_string();
+
+    with(|s| {
+        let playing = if s.saved.settings.discord && has {
+            current_track(s).map(|t| {
+                let start = now_ms() - (pos * 1000.0) as i64;
+                presence::Playing {
+                    video_id: t.video_id.clone(),
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    art_url: pick_thumb(&t.thumbs, ART_SIZE).unwrap_or_default(),
+                    paused,
+                    start_ms: start,
+                    end_ms: if dur > 0.0 { start + (dur * 1000.0) as i64 } else { 0 },
+                }
+            })
+        } else {
+            None
+        };
+        s.presence.update(playing);
+
+        if let Some(p) = &s.pip {
+            p.set_song(if has { title.as_str().into() } else { "".into() });
+            p.set_artist(g.get_now_artist());
+            p.set_art(if has { g.get_now_art() } else { Image::default() });
+            p.set_paused(paused);
+            p.set_loading(g.get_media_loading());
+            p.set_ratio(if dur > 0.0 { (pos / dur) as f32 } else { 0.0 });
+            p.set_time_text(format!("{} / {}", g.get_position_text(), g.get_duration_text()).into());
+        }
+    });
+
+    #[cfg(windows)]
+    TRAY.with(|t| {
+        if let Some(t) = t.borrow().as_ref() {
+            t.set_playing(has.then_some(title.as_str()), paused);
+        }
+    });
+}
+
+fn show_main(ui: &AppWindow) {
+    let _ = ui.show();
+    ui.window().set_minimized(false);
+}
+
+fn toggle_pip(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let open = with(|s| s.pip.is_some());
+    if open {
+        close_pip(ui);
+        return;
+    }
+    let Ok(pip) = PipWindow::new() else { return };
+    let w = ui.as_weak();
+    pip.on_toggle(move || w.unwrap().global::<AppState>().invoke_toggle_pause());
+    let w = ui.as_weak();
+    pip.on_next(move || w.unwrap().global::<AppState>().invoke_next());
+    let w = ui.as_weak();
+    pip.on_prev(move || w.unwrap().global::<AppState>().invoke_prev());
+    let w = ui.as_weak();
+    pip.on_seek(move |r| {
+        let ui = w.unwrap();
+        let g = ui.global::<AppState>();
+        g.invoke_seek(r * g.get_duration());
+    });
+    let w = ui.as_weak();
+    pip.on_restore(move || show_main(&w.unwrap()));
+    let w = ui.as_weak();
+    pip.window().on_close_requested(move || {
+        let w = w.clone();
+        // Not while the window is still dispatching this event.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(ui) = w.upgrade() {
+                close_pip(&ui);
+            }
+        });
+        slint::CloseRequestResponse::HideWindow
+    });
+    let _ = pip.show();
+    with(|s| s.pip = Some(pip));
+    g.set_pip_open(true);
+    sync_outputs(ui);
+}
+
+fn close_pip(ui: &AppWindow) {
+    if let Some(p) = with(|s| s.pip.take()) {
+        let _ = p.hide();
+    }
+    ui.global::<AppState>().set_pip_open(false);
+}
+
 // ------------------------------------------------------------------ message handling
 
 fn set_accounts(ui: &AppWindow, accounts: &store::Accounts) {
-    let items: Vec<AccountItem> = accounts
-        .accounts
-        .iter()
-        .map(|a| AccountItem { id: a.id.as_str().into(), name: a.name.as_str().into(), active: a.id == accounts.active })
-        .collect();
-    ui.global::<AppState>().set_accounts(ModelRc::from(Rc::new(VecModel::from(items))));
+    let (model, photo) = with(|s| {
+        s.accounts_gen += 1;
+        let gen = s.accounts_gen;
+        let mut active_photo = Image::default();
+        let items: Vec<AccountItem> = accounts
+            .accounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let photo = account_photo(s, &a.photo, ThumbTarget::Account { gen, index: i });
+                if a.id == accounts.active {
+                    active_photo = photo.clone();
+                }
+                AccountItem { id: a.id.as_str().into(), name: a.name.as_str().into(), active: a.id == accounts.active, photo }
+            })
+            .collect();
+        s.accounts_model = Rc::new(VecModel::from(items));
+        (s.accounts_model.clone(), active_photo)
+    });
+    let g = ui.global::<AppState>();
+    g.set_accounts(ModelRc::from(model));
+    g.set_account_photo(photo);
+}
+
+fn account_photo(s: &mut State, url: &str, target: ThumbTarget) -> Image {
+    if url.is_empty() {
+        return Image::default();
+    }
+    if let Some(img) = s.images.get(&cache_key(url, AVATAR)) {
+        return img.clone();
+    }
+    s.thumbs.request(url.to_string(), AVATAR, target);
+    Image::default()
 }
 
 fn handle(ui: &AppWindow, msg: UiMsg) {
@@ -997,7 +1303,8 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 let have: HashSet<String> = s.queue.iter().map(|q| q.track.video_id.clone()).collect();
                 let fresh: Vec<Track> = tracks.into_iter().filter(|t| !have.contains(&t.video_id)).take(AUTOPLAY_ADD).collect();
                 let n = fresh.len();
-                let items = new_items(s, fresh);
+                let mut items = new_items(s, fresh);
+                items.iter_mut().for_each(|q| q.auto = true);
                 s.queue.extend(items);
                 (n, std::mem::replace(&mut s.radio_wait, false))
             });
@@ -1051,6 +1358,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 ThumbTarget::Row { .. } => TRACK_THUMB,
                 ThumbTarget::Art { .. } => ART_SIZE,
                 ThumbTarget::Header { .. } => HEADER_THUMB,
+                ThumbTarget::Account { .. } => AVATAR,
             };
             with(|s| remember_image(s, cache_key(&url, size), &img));
             match target {
@@ -1093,6 +1401,21 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 ThumbTarget::Header { gen } => {
                     if with(|s| s.page_req == gen) {
                         g.set_pl_thumb(img);
+                    }
+                }
+                ThumbTarget::Account { gen, index } => {
+                    let active = with(|s| {
+                        if s.accounts_gen != gen {
+                            return false;
+                        }
+                        let Some(mut row) = s.accounts_model.row_data(index) else { return false };
+                        row.photo = img.clone();
+                        let active = row.active;
+                        s.accounts_model.set_row_data(index, row);
+                        active
+                    });
+                    if active {
+                        g.set_account_photo(img);
                     }
                 }
             }
@@ -1349,6 +1672,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn durations() {
+        assert_eq!(parse_duration("4:56"), Some(296.0));
+        assert_eq!(parse_duration("1:02:03"), Some(3723.0));
+        assert_eq!(parse_duration(""), None);
+    }
+
+    #[test]
     fn filter_chain() {
         let mut st = store::Settings::default();
         st.normalize = false;
@@ -1504,6 +1834,10 @@ fn main() {
             mpv_paused: false,
             position: 0.0,
             art_token: 0,
+            presence: presence::Presence::spawn(),
+            pip: None,
+            accounts_model: Rc::new(VecModel::default()),
+            accounts_gen: 0,
             toast_token: 0,
             rng: seed | 1,
         })
@@ -1719,6 +2053,16 @@ fn main() {
     g.on_queue_shuffle(move || queue_shuffle(&w.unwrap()));
     let w = ui.as_weak();
     g.on_queue_clear(move || queue_clear(&w.unwrap()));
+    let w = ui.as_weak();
+    g.on_queue_dedupe(move || queue_dedupe(&w.unwrap()));
+    let w = ui.as_weak();
+    g.on_want_details(move || refresh_details(&w.unwrap()));
+    let w = ui.as_weak();
+    g.on_set_sidebar_open(move |open| {
+        w.unwrap().global::<AppState>().set_sidebar_open(open);
+        with(|s| s.saved.settings.sidebar_open = open);
+        schedule_save();
+    });
 
     let w = ui.as_weak();
     g.on_set_repeat_one(move |on| {
@@ -1831,8 +2175,60 @@ fn main() {
         });
     }
 
+    let w = ui.as_weak();
+    g.on_toggle_pip(move || toggle_pip(&w.unwrap()));
+
+    #[cfg(windows)]
+    {
+        let w = ui.as_weak();
+        let t = tray::Tray::new(move |cmd| {
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                let g = ui.global::<AppState>();
+                match cmd {
+                    tray::TrayCmd::Show => show_main(&ui),
+                    tray::TrayCmd::TogglePause => g.invoke_toggle_pause(),
+                    tray::TrayCmd::Next => g.invoke_next(),
+                    tray::TrayCmd::Prev => g.invoke_prev(),
+                    tray::TrayCmd::Pip => toggle_pip(&ui),
+                    tray::TrayCmd::Quit => {
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            });
+        });
+        TRAY.with(|x| *x.borrow_mut() = t);
+    }
+
+    // The close button hides the window into the tray (Windows) or quits.
+    ui.window().on_close_requested(move || {
+        #[cfg(windows)]
+        let to_tray = with(|s| s.saved.settings.close_to_tray) && TRAY.with(|t| t.borrow().is_some());
+        #[cfg(not(windows))]
+        let to_tray = false;
+        if !to_tray {
+            let _ = slint::quit_event_loop();
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+
+    let sync_timer = slint::Timer::default();
+    let w = ui.as_weak();
+    sync_timer.start(slint::TimerMode::Repeated, Duration::from_millis(500), move || {
+        if let Some(ui) = w.upgrade() {
+            sync_outputs(&ui);
+        }
+    });
+
     send(ApiCmd::Init);
-    ui.run().expect("event loop failed");
+    ui.show().expect("failed to show window");
+    slint::run_event_loop_until_quit().expect("event loop failed");
+    drop(sync_timer);
+    with(|s| {
+        s.pip = None;
+        s.presence.update(None);
+    });
+    #[cfg(windows)]
+    TRAY.with(|t| *t.borrow_mut() = None);
 
     with(|s| s.saved.save());
     // Shut mpv down cleanly.
