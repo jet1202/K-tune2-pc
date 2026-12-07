@@ -636,6 +636,7 @@ fn read_settings(ui: &AppWindow) {
         st.mono = g.get_mono();
         st.discord = g.get_discord();
         st.close_to_tray = g.get_close_to_tray();
+        st.theme = g.get_theme_mode().clamp(0, 2);
         if st.prefer_synced != g.get_prefer_synced() {
             st.prefer_synced = g.get_prefer_synced();
             s.lyrics.clear();
@@ -647,7 +648,129 @@ fn read_settings(ui: &AppWindow) {
     })
     .map_err(|e| show_toast(ui, format!("音声フィルターを適用できませんでした: {e}")))
     .ok();
+    cached_system_dark(true);
+    apply_theme(ui);
     schedule_save();
+}
+
+// ------------------------------------------------------------------ theme
+
+fn parse_hex(s: &str) -> Option<slint::Color> {
+    let h = s.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+/// Whether the OS uses a dark app theme.
+#[cfg(windows)]
+fn system_dark() -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut std::ffi::c_void,
+            len: *mut u32,
+        ) -> i32;
+    }
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("AppsUseLightTheme");
+    let mut light: u32 = 0;
+    let mut len = 4u32;
+    // SAFETY: valid NUL-terminated strings and a 4-byte buffer for a DWORD.
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut light as *mut u32 as *mut _, &mut len)
+    };
+    r != 0 || light == 0
+}
+
+#[cfg(not(windows))]
+fn system_dark() -> bool {
+    // GNOME and most desktops that follow the freedesktop "color-scheme" setting.
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    !(out.contains("light") || out.contains("default"))
+}
+
+thread_local! {
+    static SYSTEM_DARK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+fn cached_system_dark(refresh: bool) -> bool {
+    SYSTEM_DARK.with(|c| {
+        if refresh || c.get().is_none() {
+            c.set(Some(system_dark()));
+        }
+        c.get().unwrap_or(true)
+    })
+}
+
+struct ThemeColors {
+    dark: bool,
+    accent: slint::Color,
+    seek: slint::Color,
+}
+
+fn theme_colors() -> ThemeColors {
+    let st = with(|s| s.saved.settings.clone());
+    let dark = match st.theme {
+        1 => true,
+        2 => false,
+        _ => cached_system_dark(false),
+    };
+    let accent = parse_hex(&st.accent).unwrap_or_else(|| parse_hex(store::ACCENTS[0]).unwrap());
+    let text = if dark { slint::Color::from_rgb_u8(0xf2, 0xf2, 0xf4) } else { slint::Color::from_rgb_u8(0x16, 0x16, 0x1a) };
+    let seek = match st.seek.as_str() {
+        "" => accent,
+        "text" => text,
+        h => parse_hex(h).unwrap_or(accent),
+    };
+    ThemeColors { dark, accent, seek }
+}
+
+fn set_theme(t: Theme, c: &ThemeColors) {
+    t.set_dark(c.dark);
+    t.set_accent(c.accent);
+    t.set_seek(c.seek);
+}
+
+/// Applies the appearance settings to the main window, the mini player and the settings page.
+fn apply_theme(ui: &AppWindow) {
+    let c = theme_colors();
+    set_theme(ui.global::<Theme>(), &c);
+    with(|s| {
+        if let Some(p) = &s.pip {
+            set_theme(p.global::<Theme>(), &c);
+        }
+    });
+    let st = with(|s| s.saved.settings.clone());
+    let g = ui.global::<AppState>();
+    g.set_theme_mode(st.theme.clamp(0, 2));
+    let accents: Vec<slint::Color> = store::ACCENTS.iter().filter_map(|h| parse_hex(h)).collect();
+    g.set_accent_colors(ModelRc::from(Rc::new(VecModel::from(accents.clone()))));
+    g.set_accent_index(store::ACCENTS.iter().position(|h| h.eq_ignore_ascii_case(&st.accent)).map_or(-1, |i| i as i32));
+    let text = if c.dark { slint::Color::from_rgb_u8(0xf2, 0xf2, 0xf4) } else { slint::Color::from_rgb_u8(0x16, 0x16, 0x1a) };
+    let mut seeks = vec![c.accent, text];
+    seeks.extend(accents);
+    g.set_seek_colors(ModelRc::from(Rc::new(VecModel::from(seeks))));
+    g.set_seek_index(match st.seek.as_str() {
+        "" => 0,
+        "text" => 1,
+        h => store::ACCENTS.iter().position(|a| a.eq_ignore_ascii_case(h)).map_or(-1, |i| i as i32 + 2),
+    });
 }
 
 fn push_settings(ui: &AppWindow) {
@@ -667,6 +790,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_discord(st.discord);
     g.set_close_to_tray(st.close_to_tray);
     g.set_prefer_synced(st.prefer_synced);
+    apply_theme(ui);
     g.set_is_windows(cfg!(windows));
     g.set_download_dir(worker::download_dir().display().to_string().into());
 }
@@ -1221,6 +1345,7 @@ fn toggle_pip(ui: &AppWindow) {
         return;
     }
     let Ok(pip) = PipWindow::new() else { return };
+    set_theme(pip.global::<Theme>(), &theme_colors());
     let w = ui.as_weak();
     pip.on_toggle(move || w.unwrap().global::<AppState>().invoke_toggle_pause());
     let w = ui.as_weak();
@@ -2452,6 +2577,27 @@ fn main() {
     });
     let w = ui.as_weak();
     g.on_go_back(move || nav_back(&w.unwrap()));
+    let w = ui.as_weak();
+    g.on_set_accent(move |i| {
+        let Some(h) = store::ACCENTS.get(i.max(0) as usize) else { return };
+        with(|s| s.saved.settings.accent = h.to_string());
+        apply_theme(&w.unwrap());
+        schedule_save();
+    });
+    let w = ui.as_weak();
+    g.on_set_seek(move |i| {
+        let v = match i {
+            0 => String::new(),
+            1 => "text".to_string(),
+            _ => match store::ACCENTS.get((i - 2).max(0) as usize) {
+                Some(h) => h.to_string(),
+                None => return,
+            },
+        };
+        with(|s| s.saved.settings.seek = v);
+        apply_theme(&w.unwrap());
+        schedule_save();
+    });
 
     if let Some(e) = mpv_error {
         let w = ui.as_weak();
@@ -2505,19 +2651,45 @@ fn main() {
             sync_outputs(&ui);
         }
     });
+    // Follow the OS switching between light and dark (a registry read, so cheap; on Linux
+    // only when the settings change, as it means starting gsettings).
+    #[cfg(windows)]
+    let theme_timer = {
+        let t = slint::Timer::default();
+        let w = ui.as_weak();
+        t.start(slint::TimerMode::Repeated, Duration::from_secs(3), move || {
+            let Some(ui) = w.upgrade() else { return };
+            if with(|s| s.saved.settings.theme) == 0 {
+                let before = cached_system_dark(false);
+                if cached_system_dark(true) != before {
+                    apply_theme(&ui);
+                }
+            }
+        });
+        t
+    };
 
     send(ApiCmd::Init);
     ui.show().expect("failed to show window");
     slint::run_event_loop_until_quit().expect("event loop failed");
     drop(sync_timer);
+    #[cfg(windows)]
+    drop(theme_timer);
+    // Save first: nothing below may be allowed to lose the settings.
+    with(|s| s.saved.save());
+    // Shutting down must never hang (Discord IPC, mpv, worker threads blocked on the network):
+    // whatever is still running after a moment is cut off.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(2));
+        std::process::exit(0);
+    });
+    let _ = ui.hide();
+    #[cfg(windows)]
+    TRAY.with(|t| *t.borrow_mut() = None);
     with(|s| {
         s.pip = None;
         s.presence.update(None);
     });
-    #[cfg(windows)]
-    TRAY.with(|t| *t.borrow_mut() = None);
-
-    with(|s| s.saved.save());
     // Shut mpv down cleanly.
     if let Some(m) = &mpv {
         let _ = m.command(&["quit"]);
@@ -2525,4 +2697,7 @@ fn main() {
     if let Some(t) = mpv_thread {
         let _ = t.join();
     }
+    // Background threads (resolver, downloads, yt-dlp children waits) must not keep the
+    // process alive.
+    std::process::exit(0);
 }

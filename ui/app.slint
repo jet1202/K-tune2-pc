@@ -1,4 +1,4 @@
-import { Button, LineEdit, ComboBox, ListView, Switch, Slider } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, ListView, Slider, Palette } from "std-widgets.slint";
 
 export struct PlaylistItem {
     id: string,
@@ -68,18 +68,28 @@ export enum IconKind {
     shuffle, repeat, repeat-one, pin, close, drag, lyrics, device, queue, comment, account, settings, add, delete, menu, info, dedupe, pip, open
 }
 
+// Colours. `dark`, `accent` and `seek` are set from the settings (main.rs).
 export global Theme {
-    out property <color> bg: #0b0b0d;
-    out property <color> panel: #131316;
-    out property <color> bar: #18181c;
-    out property <color> surface: #1d1d22;
-    out property <color> surface2: #2a2a31;
-    out property <color> hover: #ffffff14;
-    out property <color> pressed: #ffffff26;
-    out property <color> text: #f2f2f4;
-    out property <color> subtext: #a3a3ad;
-    out property <color> accent: #ff5470;
-    out property <color> track: #ffffff33;
+    in-out property <bool> dark: true;
+    in-out property <color> accent: #ff5470;
+    in-out property <color> seek: #ff5470;
+    out property <color> bg: dark ? #0b0b0d : #f6f6f8;
+    out property <color> panel: dark ? #131316 : #ececf0;
+    out property <color> bar: dark ? #18181c : #ffffff;
+    out property <color> surface: dark ? #1d1d22 : #ffffff;
+    out property <color> surface2: dark ? #2a2a31 : #e2e2e8;
+    out property <color> hover: dark ? #ffffff14 : #0000000f;
+    out property <color> pressed: dark ? #ffffff26 : #0000001f;
+    out property <color> text: dark ? #f2f2f4 : #16161a;
+    out property <color> subtext: dark ? #a3a3ad : #5c5c66;
+    out property <color> track: dark ? #ffffff33 : #00000026;
+    // Menus, dialogs, tooltips, toasts.
+    out property <color> popup: dark ? #2b2b31 : #ffffff;
+    out property <color> border: dark ? #ffffff1a : #0000001a;
+    // Panels sunk into the "now playing" background.
+    out property <color> inset: dark ? #00000040 : #0000000a;
+    // Top of the "now playing" gradient, tinted with the accent colour.
+    out property <color> np-top: dark ? accent.mix(#0b0b0d, 0.12) : accent.mix(#f6f6f8, 0.12);
 }
 
 // Pages
@@ -150,7 +160,8 @@ export global AppState {
     in-out property <int> np-tab: 0;
     in-out property <bool> full-player: false;
     // desktop right panel: 0 queue, 1 lyrics, 2 comments, 3 details
-    // portrait sheet over the full player: 0 none, 1 queue, 2 lyrics, 3 comments, 4 details
+    // portrait full player panel: 0 none, 1 queue, 2 lyrics (both in place of the artwork),
+    // 3 comments, 4 details (sheets over the player)
     in-out property <int> sheet: 0;
     in-out property <[DetailItem]> details;
     in-out property <[LyricLine]> lyrics-lines;
@@ -244,6 +255,14 @@ export global AppState {
     callback source-move(int, int, int);
     callback source-toggle(int, int, bool);
     callback open-addons-folder();
+    // appearance: 0 system, 1 dark, 2 light
+    in-out property <int> theme-mode: 0;
+    in-out property <[color]> accent-colors;
+    in-out property <int> accent-index: 0;
+    in-out property <[color]> seek-colors;
+    in-out property <int> seek-index: 0;
+    callback set-accent(int);
+    callback set-seek(int);
     callback go-back();
 
     public function open-menu(kind: int, list: int, index: int, x: length, y: length) {
@@ -312,6 +331,33 @@ component Icon inherits Rectangle {
     }
 }
 
+// On / off switch in the accent colour (the standard one follows the Windows accent colour).
+component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    width: 44px; height: 24px;
+    border-radius: 12px;
+    background: !root.enabled ? Theme.surface2 : root.checked ? Theme.accent : transparent;
+    border-width: root.checked && root.enabled ? 0px : 1.5px;
+    border-color: Theme.subtext;
+    opacity: root.enabled ? 1 : 0.5;
+    animate background { duration: 120ms; }
+    Rectangle {
+        property <length> d: ta.pressed ? 18px : 14px;
+        width: self.d; height: 14px; border-radius: 7px;
+        y: (root.height - self.height) / 2;
+        x: root.checked ? root.width - self.width - 5px : 5px;
+        background: root.checked && root.enabled ? Theme.bg : Theme.subtext;
+        animate x, width { duration: 120ms; easing: ease-out; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(); }
+    }
+}
+
 component IconButton inherits Rectangle {
     in property <IconKind> kind;
     in property <length> size: 36px;
@@ -342,7 +388,7 @@ component IconButton inherits Rectangle {
         width: tip-text.preferred-width + 16px; height: 26px;
         x: (root.width - self.width) / 2; y: root.tip-above ? -self.height - 4px : root.height + 4px;
         border-radius: 6px;
-        background: #333338;
+        background: Theme.popup;
         opacity: 0;
         states [
             shown when self.show: {
@@ -370,12 +416,12 @@ component PillButton inherits Rectangle {
             alignment: center;
             Icon {
                 kind: root.icon; width: 18px; height: 18px;
-                tint: root.primary ? #000000 : root.active ? Theme.accent : Theme.text;
+                tint: root.primary ? Theme.bg : root.active ? Theme.accent : Theme.text;
             }
         }
         Text {
             text: root.text; vertical-alignment: center; font-size: 13px; font-weight: 600;
-            color: root.primary ? #000000 : root.active ? Theme.accent : Theme.text;
+            color: root.primary ? Theme.bg : root.active ? Theme.accent : Theme.text;
         }
     }
     Rectangle {
@@ -683,7 +729,7 @@ component Card inherits Rectangle {
     }
     Rectangle {
         y: 0; height: root.size; border-radius: 6px;
-        background: ta.has-hover ? #ffffff18 : transparent;
+        background: ta.has-hover ? Theme.hover : transparent;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -863,6 +909,26 @@ component SettingRow inherits HorizontalLayout {
     @children
 }
 
+// Row of colour circles; the selected one gets a ring.
+component ColorSwatches inherits HorizontalLayout {
+    in property <[color]> colors;
+    in property <int> selected: -1;
+    callback picked(int);
+    spacing: 4px;
+    alignment: start;
+    for c[i] in root.colors: Rectangle {
+        width: 30px; height: 30px; border-radius: 15px;
+        border-width: 2px;
+        border-color: i == root.selected ? Theme.text : transparent;
+        Rectangle {
+            width: 22px; height: 22px; border-radius: 11px;
+            background: c;
+            border-width: 1px; border-color: Theme.border;
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.picked(i); } }
+    }
+}
+
 // Ordered list of sources: switch + move up / down. The first enabled one that works is used.
 component SourceList inherits VerticalLayout {
     in property <[SourceItem]> model;
@@ -922,6 +988,30 @@ component SettingsPage inherits Rectangle {
             padding: 20px; spacing: 6px;
             alignment: start;
             SectionTitle { text: "設定"; font-size: 22px; }
+            Rectangle { height: 8px; }
+            SectionTitle { text: "外観"; font-size: 15px; color: Theme.accent; }
+            SettingRow {
+                title: "テーマ";
+                ComboBox {
+                    width: 200px;
+                    model: ["システムの既定", "ダーク", "ライト"];
+                    current-index <=> AppState.theme-mode;
+                    selected => { AppState.settings-changed(); }
+                }
+            }
+            Text { text: "アクセントカラー"; color: Theme.text; }
+            Text { text: "ボタンや見出しなど、強調する部分の色です。"; color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
+            ColorSwatches {
+                colors: AppState.accent-colors; selected: AppState.accent-index;
+                picked(i) => { AppState.set-accent(i); }
+            }
+            Rectangle { height: 4px; }
+            Text { text: "シークバーの色"; color: Theme.text; }
+            Text { text: "左から「アクセントカラーと同じ」「白（ライトテーマでは黒）」、その後は各色です。"; color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
+            ColorSwatches {
+                colors: AppState.seek-colors; selected: AppState.seek-index;
+                picked(i) => { AppState.set-seek(i); }
+            }
             Rectangle { height: 8px; }
             SectionTitle { text: "音量"; font-size: 15px; color: Theme.accent; }
             SettingRow {
@@ -1134,6 +1224,20 @@ component LyricsPanel inherits Rectangle {
         running: root.user-scrolled;
         triggered => { root.user-scrolled = false; }
     }
+    // When the panel opens (or new lyrics arrive) jump straight to the current line, once the
+    // rows have been laid out.
+    property <int> jump: 0;
+    property <bool> jump-pending: true;
+    property <int> line-count: AppState.lyrics-lines.length;
+    changed line-count => { root.jump-pending = true; }
+    Timer {
+        interval: 60ms;
+        running: root.jump-pending;
+        triggered => { root.jump-pending = false; root.user-scrolled = false; root.jump += 1; }
+    }
+    function scroll-to(row-y: length) {
+        fl.content-y = -max(0px, min(row-y + col.padding - fl.height / 3, fl.content-height - fl.height));
+    }
     fl := Flickable {
         width: root.width; height: root.height;
         content-height: col.preferred-height;
@@ -1154,10 +1258,12 @@ component LyricsPanel inherits Rectangle {
                     height: lt.preferred-height + (AppState.lyrics-synced ? 6px : 0px);
                     border-radius: 6px;
                     background: AppState.lyrics-synced && ta.has-hover ? Theme.hover : transparent;
+                    property <int> jump: root.jump;
                     changed active => {
-                        if (self.active && !root.user-scrolled) {
-                            fl.content-y = -max(0px, min(self.y + col.padding - fl.height / 3, fl.content-height - fl.height));
-                        }
+                        if (self.active && !root.user-scrolled) { root.scroll-to(self.y); }
+                    }
+                    changed jump => {
+                        if (self.active) { root.scroll-to(self.y); }
                     }
                     lt := Text {
                         x: AppState.lyrics-synced ? 6px : 0px;
@@ -1259,7 +1365,7 @@ component Tab inherits Rectangle {
 component NowPlaying inherits Rectangle {
     property <length> side: min(440px, root.width * 0.45);
     property <length> art: max(120px, min(root.width - root.side - 96px, root.height - 200px));
-    background: @linear-gradient(180deg, #2a1f2a 0%, Theme.bg 70%);
+    background: @linear-gradient(180deg, Theme.np-top 0%, Theme.bg 70%);
     TouchArea { }
     HorizontalLayout {
         padding: 24px; spacing: 24px;
@@ -1294,7 +1400,7 @@ component NowPlaying inherits Rectangle {
         Rectangle {
             width: root.side;
             border-radius: 10px;
-            background: #00000040;
+            background: Theme.inset;
             clip: true;
             VerticalLayout {
                 HorizontalLayout {
@@ -1332,7 +1438,7 @@ component Transport inherits HorizontalLayout {
         IconButton {
             kind: AppState.paused ? IconKind.play : IconKind.pause;
             size: root.big; icon-size: root.big * 0.55;
-            base: Theme.text; tint: #000000;
+            base: Theme.text; tint: Theme.bg;
             clicked => { AppState.toggle-pause(); }
         }
     }
@@ -1452,7 +1558,7 @@ component PlayerBar inherits Rectangle {
     }
     VerticalLayout {
         SeekBar {
-            height: 16px; thickness: 3px; fill-color: Theme.accent;
+            height: 16px; thickness: 3px; fill-color: Theme.seek;
             ratio: AppState.duration > 0 ? AppState.position / AppState.duration : 0;
             committed(r) => { AppState.seek(r * AppState.duration); }
         }
@@ -1627,22 +1733,24 @@ component BottomNavItem inherits Rectangle {
 component OptionButton inherits Rectangle {
     in property <string> text;
     in property <IconKind> icon;
+    in property <bool> active;
     callback clicked();
     VerticalLayout {
         alignment: center; spacing: 4px;
         HorizontalLayout {
             alignment: center;
-            Icon { kind: root.icon; width: 22px; height: 22px; tint: Theme.text; }
+            Icon { kind: root.icon; width: 22px; height: 22px; tint: root.active ? Theme.accent : Theme.text; }
         }
-        Text { text: root.text; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
+        Text { text: root.text; font-size: 11px; color: root.active ? Theme.text : Theme.subtext; horizontal-alignment: center; }
     }
-    Rectangle { border-radius: 8px; background: ta.has-hover ? Theme.hover : transparent; }
+    Rectangle { border-radius: 8px; background: ta.has-hover || root.active ? Theme.hover : transparent; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 component FullPlayer inherits Rectangle {
     property <length> art-size: max(96px, min(root.width - 64px, root.height - 460px));
-    background: @linear-gradient(180deg, #2a1f2a 0%, Theme.bg 60%);
+    property <bool> inline: AppState.sheet == 1 || AppState.sheet == 2;
+    background: @linear-gradient(180deg, Theme.np-top 0%, Theme.bg 60%);
     // Swallow clicks so they do not reach the list underneath.
     TouchArea { }
     VerticalLayout {
@@ -1663,12 +1771,23 @@ component FullPlayer inherits Rectangle {
                 }
             }
         }
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
+        // Lyrics and the queue take the place of the artwork; the other panels open as a sheet.
+        if !root.inline: Rectangle { vertical-stretch: 1; }
+        if !root.inline: HorizontalLayout {
             alignment: center;
             Art { width: root.art-size; height: root.art-size; border-radius: 10px; source: AppState.now-art; }
         }
-        Rectangle { vertical-stretch: 1; }
+        if !root.inline: Rectangle { vertical-stretch: 1; }
+        if root.inline: Rectangle {
+            vertical-stretch: 1;
+            // Everything below the artwork takes about 470 px; the panel gets the rest.
+            min-height: max(96px, root.height - 470px);
+            border-radius: 10px;
+            background: Theme.inset;
+            clip: true;
+            if AppState.sheet == 1: QueuePanel { }
+            if AppState.sheet == 2: LyricsPanel { }
+        }
         VerticalLayout {
             spacing: 6px;
             Text {
@@ -1682,7 +1801,7 @@ component FullPlayer inherits Rectangle {
         }
         VerticalLayout {
             SeekBar {
-                height: 24px; fill-color: Theme.text;
+                height: 24px; fill-color: Theme.seek;
                 ratio: AppState.duration > 0 ? AppState.position / AppState.duration : 0;
                 committed(r) => { AppState.seek(r * AppState.duration); }
             }
@@ -1720,8 +1839,14 @@ component FullPlayer inherits Rectangle {
                     AppState.open-menu(3, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y);
                 }
             }
-            OptionButton { horizontal-stretch: 1; text: "歌詞"; icon: IconKind.lyrics; clicked => { AppState.sheet = 2; } }
-            OptionButton { horizontal-stretch: 1; text: "再生キュー"; icon: IconKind.queue; clicked => { AppState.sheet = 1; } }
+            OptionButton {
+                horizontal-stretch: 1; text: "歌詞"; icon: IconKind.lyrics; active: AppState.sheet == 2;
+                clicked => { AppState.sheet = AppState.sheet == 2 ? 0 : 2; }
+            }
+            OptionButton {
+                horizontal-stretch: 1; text: "再生キュー"; icon: IconKind.queue; active: AppState.sheet == 1;
+                clicked => { AppState.sheet = AppState.sheet == 1 ? 0 : 1; }
+            }
         }
     }
 }
@@ -1790,7 +1915,7 @@ component MobileView inherits Rectangle {
     if AppState.full-player && AppState.has-media: FullPlayer {
         x: 0; y: 0; width: root.width; height: root.height;
     }
-    if AppState.full-player && AppState.has-media && AppState.sheet > 0: Sheet {
+    if AppState.full-player && AppState.has-media && AppState.sheet > 2: Sheet {
         x: 0; y: 0; width: root.width; height: root.height;
     }
 }
@@ -1898,7 +2023,7 @@ component Menu inherits Rectangle {
         x: max(8px, min(root.width - self.width - 8px, AppState.menu-x - self.width));
         y: AppState.menu-y + self.height > root.height - 8px ? max(8px, AppState.menu-y - self.height - 36px) : AppState.menu-y;
         border-radius: 8px;
-        background: #26262c;
+        background: Theme.popup;
         drop-shadow-blur: 16px;
         drop-shadow-color: #000000a0;
         clip: true;
@@ -2004,6 +2129,10 @@ export component AppWindow inherits Window {
     // Portrait (smartphone-like) layout once the window is clearly taller than wide.
     property <bool> portrait: root.height >= root.width * 1.2 || root.width < 560px;
     property <bool> show-login: !AppState.checking && (!AppState.logged-in || AppState.adding-account);
+    // Keep the standard widgets (combo boxes, switches, sliders) in the same light / dark scheme.
+    property <bool> dark: Theme.dark;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
 
     if AppState.checking: Text { text: "起動中…"; color: Theme.subtext; }
     if AppState.logged-in && !root.portrait && !AppState.adding-account: DesktopView {
@@ -2025,7 +2154,7 @@ export component AppWindow inherits Window {
         x: (root.width - self.width) / 2;
         y: root.height - 150px;
         border-radius: 8px;
-        background: #333338;
+        background: Theme.popup;
         drop-shadow-blur: 12px;
         drop-shadow-color: #00000080;
         toast-text := Text {
@@ -2079,7 +2208,7 @@ export component PipWindow inherits Window {
     }
     if root.big: Rectangle {
         width: root.width; height: root.height;
-        background: @linear-gradient(180deg, #00000000 35%, #000000d0 100%);
+        background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 30%, Theme.bg.with-alpha(0.92) 72%);
     }
 
     // Below every control: dragging the empty area moves the window. After each move the
@@ -2090,50 +2219,61 @@ export component PipWindow inherits Window {
     }
     Rectangle {
         width: root.width; height: root.height;
-        border-width: 1px; border-color: #ffffff1a;
+        border-width: 1px; border-color: Theme.border;
     }
+
+    // Everything scales with the window so the controls always fit. The layout was designed
+    // for 360x124 (wide) and 280 px wide (square); `k` is the zoom against that.
+    property <float> k: max(0.6, min(2.5, root.big ? root.width / 280px : min(root.width / 360px, root.height / 124px)));
+    // Very narrow: drop the time so the buttons keep their size.
+    property <bool> show-time: root.width >= 300px * root.k;
 
     VerticalLayout {
         x: 0; y: 0; width: root.width; height: root.height;
-        padding: 10px; padding-bottom: 4px; padding-right: root.big ? 10px : 34px; spacing: 6px;
+        padding: 10px * root.k; padding-bottom: 4px * root.k;
+        padding-right: root.big ? 10px * root.k : 34px * root.k;
+        spacing: 6px * root.k;
         if root.big: Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
-            spacing: 12px;
-            if !root.big: Art {
-                width: min(root.height - 34px, 84px); height: self.width;
-                source: root.art;
+            vertical-stretch: 0;
+            spacing: 12px * root.k;
+            if !root.big: VerticalLayout {
+                alignment: center;
+                Art { width: 84px * root.k; height: self.width; source: root.art; }
             }
             VerticalLayout {
-                horizontal-stretch: 1; spacing: 2px; alignment: center;
-                Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 14px; font-weight: 700; overflow: elide; }
-                Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 12px; overflow: elide; }
+                horizontal-stretch: 1; spacing: 2px * root.k; alignment: center;
+                Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 14px * root.k; font-weight: 700; overflow: elide; }
+                Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 12px * root.k; overflow: elide; }
                 HorizontalLayout {
-                    spacing: 4px;
-                    IconButton { kind: IconKind.prev; size: 34px; clicked => { root.prev(); } }
+                    spacing: 4px * root.k;
+                    IconButton { kind: IconKind.prev; size: 34px * root.k; clicked => { root.prev(); } }
                     IconButton {
-                        kind: root.paused ? IconKind.play : IconKind.pause; size: 34px;
-                        base: Theme.text; tint: #000000;
+                        kind: root.paused ? IconKind.play : IconKind.pause; size: 34px * root.k;
+                        base: Theme.text; tint: Theme.bg;
                         clicked => { root.toggle(); }
                     }
-                    IconButton { kind: IconKind.next; size: 34px; clicked => { root.next(); } }
-                    Text {
-                        text: root.time-text; color: Theme.subtext; font-size: 11px;
+                    IconButton { kind: IconKind.next; size: 34px * root.k; clicked => { root.next(); } }
+                    if root.show-time: Text {
+                        text: root.time-text; color: Theme.subtext; font-size: 11px * root.k;
                         vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1;
+                        overflow: elide;
                     }
-                    IconButton { kind: IconKind.open; size: 30px; tint: Theme.subtext; clicked => { root.restore(); } }
+                    if !root.show-time: Rectangle { horizontal-stretch: 1; }
+                    IconButton { kind: IconKind.open; size: 30px * root.k; tint: Theme.subtext; clicked => { root.restore(); } }
                 }
             }
         }
         SeekBar {
-            height: 12px; thickness: 3px; fill-color: Theme.accent;
+            min-height: 14px * root.k; max-height: 14px * root.k; thickness: 3px * root.k; fill-color: Theme.seek;
             ratio: root.ratio;
             committed(r) => { root.seek(r); }
         }
     }
 
     IconButton {
-        x: root.width - self.width - 4px; y: 4px;
-        kind: IconKind.close; size: 28px; tint: Theme.text; base: #00000070;
+        x: root.width - self.width - 4px * root.k; y: 4px * root.k;
+        kind: IconKind.close; size: 28px * root.k; tint: Theme.text; base: Theme.bg.with-alpha(0.45);
         clicked => { root.close-pip(); }
     }
 
@@ -2144,7 +2284,7 @@ export component PipWindow inherits Window {
             width: 10px; height: 10px; x: 2px; y: 2px;
             viewbox-width: 10; viewbox-height: 10;
             commands: "M9 1 L1 9 M9 5 L5 9";
-            stroke: #ffffff60; stroke-width: 1.2px;
+            stroke: Theme.subtext; stroke-width: 1.2px;
         }
         TouchArea {
             mouse-cursor: nwse-resize;

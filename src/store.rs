@@ -53,6 +53,12 @@ pub struct Settings {
     pub lyric_sources: Vec<SourcePref>,
     /// Use synced lyrics from a lower-priority provider rather than plain ones.
     pub prefer_synced: bool,
+    /// 0 = follow the system, 1 = dark, 2 = light.
+    pub theme: i32,
+    /// Accent colour, "#rrggbb".
+    pub accent: String,
+    /// Seek bar colour: "" = the accent colour, "text" = white (dark) / black (light), or "#rrggbb".
+    pub seek: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -90,6 +96,9 @@ pub fn merge_sources(saved: &[SourcePref], known: &[SourcePref]) -> Vec<SourcePr
     out
 }
 
+/// Colours offered for the accent and the seek bar.
+pub const ACCENTS: [&str; 8] = ["#ff5470", "#e5484d", "#f76b15", "#f5b800", "#30a46c", "#00a2c7", "#3e7bfa", "#8e4ec6"];
+
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 impl Default for Settings {
@@ -112,6 +121,9 @@ impl Default for Settings {
             stream_sources: default_stream_sources(),
             lyric_sources: default_lyric_sources(),
             prefer_synced: true,
+            theme: 0,
+            accent: ACCENTS[0].into(),
+            seek: String::new(),
         }
     }
 }
@@ -162,7 +174,7 @@ impl Accounts {
     pub fn load() -> Self {
         let mut a: Accounts = std::fs::read_to_string(accounts_path())
             .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         let legacy = config_dir().join("cookies.txt");
         if legacy.is_file() {
@@ -214,7 +226,7 @@ impl Saved {
     pub fn load() -> Self {
         let mut s: Saved = std::fs::read_to_string(state_path())
             .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         s.settings.eq.resize(EQ_BANDS.len(), 0.0);
         s

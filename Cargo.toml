@@ -1,9 +1,9 @@
 [package]
 name = "k-tune"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Lightweight unofficial YouTube Music desktop client (Rust + Slint + libmpv)"
-license = "MIT"
+license = "GPL-3.0-only"
 repository = "https://github.com/jet1202/K-tune2-pc"
 
 [dependencies]
