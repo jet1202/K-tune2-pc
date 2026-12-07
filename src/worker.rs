@@ -22,7 +22,6 @@ pub enum ApiCmd {
     LoadPlaylist { req: u64, browse_id: String },
     Search { req: u64, query: String },
     Radio { seed: u64, video_id: String },
-    Lyrics(String),
     Loudness(String),
 }
 
@@ -59,7 +58,7 @@ pub enum UiMsg {
     PageError { req: u64, msg: String },
     Results { req: u64, tracks: Vec<Track> },
     Radio { seed: u64, tracks: Vec<Track> },
-    Lyrics { video_id: String, lyrics: Option<(String, String)> },
+    Lyrics { video_id: String, lyrics: Option<crate::lyrics::Lyrics> },
     Loudness { video_id: String, db: Option<f64> },
     Comments { video_id: String, result: Result<Vec<Comment>, String> },
     Thumb { target: ThumbTarget, url: String, buf: SharedPixelBuffer<Rgba8Pixel> },
@@ -139,9 +138,15 @@ fn short_count(n: u64) -> String {
     }
 }
 
-/// Top comments of a video, through yt-dlp (InnerTube's comment API changes often).
+/// Top comments of a video: InnerTube directly (~1 s); yt-dlp (~4 s, it resolves the whole
+/// video first) only when that fails, since the comment API changes from time to time.
 pub fn spawn_comments(video_id: String, post: Poster) {
     std::thread::spawn(move || {
+        if let Ok(list) = crate::ytm::video_comments(&video_id, 2) {
+            let comments = list.into_iter().map(|(author, text, likes, time)| Comment { author, text, likes, time }).collect();
+            post(UiMsg::Comments { video_id, result: Ok(comments) });
+            return;
+        }
         let mut cmd = Command::new(ytdlp_path());
         cmd.args(["--ignore-config", "--no-warnings", "--no-playlist", "--skip-download", "-j", "--get-comments"]);
         cmd.args(["--extractor-args", "youtube:max_comments=40,40,0,0;comment_sort=top"]);
@@ -387,11 +392,6 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         let c = client.get_or_insert_with(Client::anonymous);
                         let tracks = c.radio(&video_id).unwrap_or_default();
                         post(UiMsg::Radio { seed, tracks });
-                    }
-                    ApiCmd::Lyrics(video_id) => {
-                        let c = client.get_or_insert_with(Client::anonymous);
-                        let lyrics = c.lyrics(&video_id).unwrap_or(None);
-                        post(UiMsg::Lyrics { video_id, lyrics });
                     }
                     ApiCmd::Loudness(video_id) => {
                         let db = client.as_ref().and_then(|c| c.loudness(&video_id));

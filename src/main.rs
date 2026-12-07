@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod addons;
 mod auth;
+mod lyrics;
 mod mpv;
 mod presence;
 mod resolver;
@@ -12,7 +14,7 @@ mod worker;
 mod ytm;
 
 use mpv::{Event, Mpv, PropValue};
-use resolver::{Resolver, Stream};
+use resolver::{Resolver, SongRef, Stream};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -122,10 +124,15 @@ struct State {
     radio_seed: Option<u64>,
     radio_wait: bool,
     streams: HashMap<(String, u8), (Stream, Instant)>,
+    /// Pages the back button returns to (most recent last).
+    history: Vec<i32>,
     pending: HashSet<(String, u8)>,
     loudness: HashMap<String, Option<f64>>,
     loudness_req: HashSet<String>,
-    lyrics: HashMap<String, Option<(String, String)>>,
+    lyrics: HashMap<String, Option<lyrics::Lyrics>>,
+    /// Start times of the shown synced lyrics lines, and the highlighted line.
+    lyric_times: Vec<f64>,
+    lyric_now: i32,
     lyrics_req: HashSet<String>,
     comments: HashMap<String, Result<Vec<Comment>, String>>,
     comments_req: HashSet<String>,
@@ -311,17 +318,26 @@ fn set_row_thumb(s: &mut State, list: usize, index: usize, img: Image) {
 
 // ------------------------------------------------------------------ audio settings
 
+/// dynaudnorm parameters for the leveling strength (0–100 %):
+/// (frame length ms, gaussian window in frames (odd), max gain factor).
+/// A short window follows the song closely, so loud and quiet passages end up at about the
+/// same level ("always the same volume"); stronger = shorter window and more gain.
+fn level_params(strength: f32) -> (u32, u32, f32) {
+    let s = (strength / 100.0).clamp(0.0, 1.0);
+    let mut g = (21.0 - s * 16.0).round() as u32; // 1.05 s … 0.25 s with 50 ms frames
+    if g % 2 == 0 {
+        g += 1;
+    }
+    (50, g.max(3), 10.0 + s * 20.0)
+}
+
 fn audio_filter(st: &store::Settings) -> String {
     let mut graph: Vec<String> = Vec::new();
     if st.level {
-        // Stronger = shorter smoothing window and more gain for quiet parts.
-        // The window (g × f ms) is buffered, so keep it short: ≤ ~10 s of audio.
-        let s = (st.level_strength / 100.0).clamp(0.0, 1.0);
-        let mut g = (101.0 - s * 70.0) as i32;
-        if g % 2 == 0 {
-            g += 1;
-        }
-        graph.push(format!("dynaudnorm=f=100:g={g}:m={:.1}:p=0.9", 2.0 + s * 18.0));
+        // r = target RMS (≈ -14 dBFS) so every passage aims at the same loudness, not just
+        // the same peak; p keeps the peaks below full scale.
+        let (f, g, m) = level_params(st.level_strength);
+        graph.push(format!("dynaudnorm=f={f}:g={g}:m={m:.1}:p=0.95:r=0.2"));
     }
     if st.eq_enabled {
         for (f, g) in EQ_BANDS.iter().zip(&st.eq) {
@@ -330,7 +346,7 @@ fn audio_filter(st: &store::Settings) -> String {
             }
         }
     }
-    if st.normalize || st.eq_enabled {
+    if st.normalize || st.eq_enabled || st.level {
         // Boosted songs / EQ must not clip.
         graph.push("alimiter=limit=0.97:level=0".into());
     }
@@ -377,6 +393,90 @@ fn request_loudness(s: &mut State, idx: Option<usize>) {
     }
 }
 
+fn show_lyrics(ui: &AppWindow, l: Option<&lyrics::Lyrics>) {
+    let g = ui.global::<AppState>();
+    let (lines, synced, source) = match l {
+        Some(l) => (l.lines.clone(), l.synced, l.source.clone()),
+        None => (Vec::new(), false, String::new()),
+    };
+    let items: Vec<LyricLine> = lines.iter().map(|x| LyricLine { time: x.time as f32, text: x.text.clone().into() }).collect();
+    let current = with(|s| {
+        s.lyric_times = if synced { lines.iter().map(|x| x.time).collect() } else { Vec::new() };
+        s.lyric_now = if synced { s.lyric_times.partition_point(|&x| x <= s.position + 0.3) as i32 - 1 } else { -1 };
+        s.lyric_now
+    });
+    g.set_lyrics_lines(ModelRc::from(Rc::new(VecModel::from(items))));
+    g.set_lyrics_synced(synced);
+    g.set_lyrics_current(current);
+    g.set_lyrics_source(source.into());
+    g.set_lyrics_loading(false);
+}
+
+fn enabled_ids(list: &[store::SourcePref]) -> Vec<String> {
+    list.iter().filter(|s| s.enabled).map(|s| s.id.clone()).collect()
+}
+
+/// Brings the saved source lists in line with what exists (new providers, installed or
+/// removed add-ons) and hands the stream order to the resolver.
+fn sync_sources(s: &mut State) {
+    let mut known = store::default_stream_sources();
+    known.extend(addons::list().into_iter().map(|a| store::SourcePref { id: a.id, enabled: false }));
+    let st = &mut s.saved.settings;
+    st.stream_sources = store::merge_sources(&st.stream_sources, &known);
+    st.lyric_sources = store::merge_sources(&st.lyric_sources, &store::default_lyric_sources());
+    s.resolver.set_sources(enabled_ids(&s.saved.settings.stream_sources));
+}
+
+fn push_sources(ui: &AppWindow) {
+    let (streams, lyrics_list) = with(|s| {
+        sync_sources(s);
+        (s.saved.settings.stream_sources.clone(), s.saved.settings.lyric_sources.clone())
+    });
+    let stream_items: Vec<SourceItem> = streams
+        .iter()
+        .map(|p| SourceItem {
+            id: p.id.clone().into(),
+            name: resolver::source_name(&p.id).into(),
+            desc: match p.id.as_str() {
+                "ytm" => "YouTube Music の曲の音源（MV しかない曲は対応する曲を検索）",
+                "mv" => "YouTube の公式 MV などの動画の音声（曲の場合は MV を検索）",
+                _ => "インストールしたアドオン",
+            }
+            .into(),
+            enabled: p.enabled,
+        })
+        .collect();
+    let lyric_items: Vec<SourceItem> = lyrics_list
+        .iter()
+        .map(|p| SourceItem {
+            id: p.id.clone().into(),
+            name: lyrics::source_name(&p.id).into(),
+            desc: lyrics::source_desc(&p.id).into(),
+            enabled: p.enabled,
+        })
+        .collect();
+    let g = ui.global::<AppState>();
+    g.set_stream_sources(ModelRc::from(Rc::new(VecModel::from(stream_items))));
+    g.set_lyric_sources(ModelRc::from(Rc::new(VecModel::from(lyric_items))));
+}
+
+/// A source list changed: forget results that came from the old order.
+fn sources_changed(ui: &AppWindow, kind: i32) {
+    with(|s| {
+        if kind == 0 {
+            s.streams.clear();
+        } else {
+            s.lyrics.clear();
+            s.lyrics_req.clear();
+        }
+    });
+    push_sources(ui);
+    if kind == 1 {
+        ui.global::<AppState>().invoke_want_lyrics();
+    }
+    schedule_save();
+}
+
 fn detail(label: &str, value: impl Into<String>) -> DetailItem {
     DetailItem { label: label.into(), value: value.into().into(), header: false }
 }
@@ -392,7 +492,6 @@ fn on_off(b: bool) -> &'static str {
 /// Builds the "details" panel of the now playing view.
 fn refresh_details(ui: &AppWindow) {
     let g = ui.global::<AppState>();
-    let lyrics_src = g.get_lyrics_source().to_string();
     let lyrics_loading = g.get_lyrics_loading();
     let device = g.get_devices().row_data(g.get_device_index().max(0) as usize).map(|d| d.to_string()).unwrap_or_default();
     let rows = with(|s| {
@@ -417,17 +516,20 @@ fn refresh_details(ui: &AppWindow) {
 
         v.push(detail_header("歌詞"));
         let lyrics = match s.lyrics.get(&t.video_id) {
-            Some(Some(_)) if !lyrics_src.is_empty() => {
-                lyrics_src.trim_start_matches("提供元:").trim_start_matches("Source:").trim().to_string()
-            }
-            Some(Some(_)) => "YouTube Music".into(),
-            Some(None) => "歌詞はありません".into(),
+            Some(Some(l)) => l.source.clone(),
+            Some(None) => "見つかりませんでした".into(),
             None if lyrics_loading => "取得中…".into(),
-            None => "未取得".into(),
+            None => "未取得（歌詞タブを開くと取得します）".into(),
         };
         v.push(detail("提供元", lyrics));
+        if let Some(Some(l)) = s.lyrics.get(&t.video_id) {
+            v.push(detail("種類", if l.synced { format!("同期歌詞（{} 行）", l.lines.len()) } else { format!("テキストのみ（{} 行）", l.lines.len()) }));
+        }
+        let order: Vec<&str> = s.saved.settings.lyric_sources.iter().filter(|x| x.enabled).map(|x| lyrics::source_name(&x.id)).collect();
+        v.push(detail("検索順", if order.is_empty() { "すべてオフ".to_string() } else { order.join(" → ") }));
 
         v.push(detail_header("ストリーム"));
+        v.push(detail("取得元", cached_stream(s, &t.video_id).map(|x| x.source).filter(|x| !x.is_empty()).unwrap_or_else(|| "—".into())));
         let codec = prop("audio-codec-name").unwrap_or_else(|| "—".into());
         let rate = prop("audio-params/samplerate").map(|r| format!(" / {r} Hz")).unwrap_or_default();
         let bitrate = prop("audio-bitrate")
@@ -456,14 +558,10 @@ fn refresh_details(ui: &AppWindow) {
         v.push(detail_header("音量の一定化（曲の中の音量をそろえる）"));
         v.push(detail("状態", on_off(st.level)));
         if st.level {
-            let k = (st.level_strength / 100.0).clamp(0.0, 1.0);
-            let mut gs = (101.0 - k * 70.0) as i32;
-            if gs % 2 == 0 {
-                gs += 1;
-            }
-            let m = 2.0 + k * 18.0;
+            let (f, g, m) = level_params(st.level_strength);
             v.push(detail("強さ", format!("{:.0}%", st.level_strength)));
-            v.push(detail("平滑化の幅", format!("約 {:.1} 秒", gs as f32 * 0.1)));
+            v.push(detail("平滑化の幅", format!("約 {:.2} 秒", (f * g) as f32 / 1000.0)));
+            v.push(detail("目標の音量", "RMS -14 dBFS（ピーク -0.4 dBFS まで）"));
             v.push(detail("最大の増幅", format!("+{:.1} dB", 20.0 * m.log10())));
         }
 
@@ -480,7 +578,7 @@ fn refresh_details(ui: &AppWindow) {
             "オフ".into()
         };
         v.push(detail("イコライザー", eq));
-        v.push(detail("リミッター", if st.normalize || st.eq_enabled { "オン（クリップ防止）" } else { "オフ" }));
+        v.push(detail("リミッター", if st.normalize || st.eq_enabled || st.level { "オン（クリップ防止）" } else { "オフ" }));
         v.push(detail("1 曲リピート", on_off(st.repeat_one)));
         v.push(detail("キュー終了後", ["停止する", "キューを繰り返す", "おすすめの曲を再生"][st.end_action.clamp(0, 2) as usize]));
         v
@@ -538,6 +636,11 @@ fn read_settings(ui: &AppWindow) {
         st.mono = g.get_mono();
         st.discord = g.get_discord();
         st.close_to_tray = g.get_close_to_tray();
+        if st.prefer_synced != g.get_prefer_synced() {
+            st.prefer_synced = g.get_prefer_synced();
+            s.lyrics.clear();
+            s.lyrics_req.clear();
+        }
         let cur = s.now;
         request_loudness(s, cur);
         apply_audio(s)
@@ -563,6 +666,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_sidebar_open(st.sidebar_open);
     g.set_discord(st.discord);
     g.set_close_to_tray(st.close_to_tray);
+    g.set_prefer_synced(st.prefer_synced);
     g.set_is_windows(cfg!(windows));
     g.set_download_dir(worker::download_dir().display().to_string().into());
 }
@@ -584,13 +688,24 @@ fn cached_stream(s: &State, video_id: &str) -> Option<Stream> {
 
 fn ensure_resolving(s: &mut State, idx: usize, urgent: bool) {
     let Some(q) = s.queue.get(idx) else { return };
-    let id = q.track.video_id.clone();
-    if cached_stream(s, &id).is_some() {
+    let song = song_ref(&q.track);
+    if cached_stream(s, &song.video_id).is_some() {
         return;
     }
-    let key = (id.clone(), quality(s));
+    let key = (song.video_id.clone(), quality(s));
     if s.pending.insert(key.clone()) || urgent {
-        s.resolver.request(&id, key.1, urgent);
+        s.resolver.request(&song, key.1, urgent);
+    }
+}
+
+fn song_ref(t: &Track) -> SongRef {
+    SongRef {
+        video_id: t.video_id.clone(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        duration: parse_duration(&t.duration).unwrap_or(0.0),
+        audio: t.audio,
     }
 }
 
@@ -699,6 +814,9 @@ fn refresh_now(ui: &AppWindow) {
             g.set_has_media(true);
             g.set_queue_now(now as i32);
             if changed {
+                // The previous song's lyrics must not follow this song's position.
+                let cached = with(|s| s.lyrics.get(&t.video_id).cloned().flatten());
+                show_lyrics(ui, cached.as_ref());
                 g.set_now_vid(t.video_id.as_str().into());
                 g.set_now_title(t.title.into());
                 g.set_now_artist(t.artist.into());
@@ -727,16 +845,18 @@ fn refresh_now(ui: &AppWindow) {
 }
 
 fn rebuild_queue_model(ui: &AppWindow) {
-    let (model, now) = with(|s| {
+    let (model, now, divider) = with(|s| {
         let mut items: Vec<TrackItem> = s.queue.iter().map(|q| track_item(&q.track)).collect();
         // Separator above the first autoplay song that follows the user's own queue.
-        if let Some(i) = (1..s.queue.len()).find(|&i| s.queue[i].auto && !s.queue[i - 1].auto) {
+        let divider = (1..s.queue.len()).find(|&i| s.queue[i].auto && !s.queue[i - 1].auto);
+        if let Some(i) = divider {
             items[i].divider = true;
         }
         let thumbs = s.queue.iter().map(|q| q.track.thumbs.clone()).collect();
-        (set_list(s, LIST_QUEUE, items, thumbs, true), s.now)
+        (set_list(s, LIST_QUEUE, items, thumbs, true), s.now, divider)
     });
     let g = ui.global::<AppState>();
+    g.set_queue_divider(divider.map(|d| d as i32).unwrap_or(-1));
     g.set_queue(ModelRc::from(model));
     g.set_queue_now(now.map(|n| n as i32).unwrap_or(-1));
 }
@@ -973,10 +1093,42 @@ fn refresh_sidebar(ui: &AppWindow) {
     ui.global::<AppState>().set_recent(ModelRc::from(model));
 }
 
+/// Records a page change for the back button. The main tabs (home / search / library) start
+/// a new history; returning to a page already in the history rewinds to it, so the back
+/// button can never bounce between two pages.
+fn nav_push(s: &mut State, from: i32, to: i32) {
+    if to <= 2 {
+        s.history.clear();
+    } else if let Some(i) = s.history.iter().position(|&p| p == to) {
+        s.history.truncate(i);
+    } else {
+        s.history.push(from);
+        if s.history.len() > 30 {
+            s.history.remove(0);
+        }
+    }
+}
+
+fn nav_back(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let cur = g.get_page();
+    let to = with(|s| {
+        while let Some(p) = s.history.pop() {
+            if p != cur {
+                return p;
+            }
+        }
+        0
+    });
+    g.set_np_open(false);
+    g.set_page(to);
+}
+
 fn open_playlist(ui: &AppWindow, id: &str, title: &str) {
     let g = ui.global::<AppState>();
-    if g.get_page() != 3 {
-        g.set_back_page(g.get_page());
+    let from = g.get_page();
+    if from != 3 {
+        with(|s| nav_push(s, from, 3));
     }
     g.set_np_open(false);
     g.set_page(3);
@@ -1081,17 +1233,44 @@ fn toggle_pip(ui: &AppWindow) {
         let g = ui.global::<AppState>();
         g.invoke_seek(r * g.get_duration());
     });
+    // Closing destroys the window, so never while it is still dispatching its own event.
+    let close_later = {
+        let w = ui.as_weak();
+        move || {
+            let w = w.clone();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = w.upgrade() {
+                    close_pip(&ui);
+                }
+            });
+        }
+    };
     let w = ui.as_weak();
-    pip.on_restore(move || show_main(&w.unwrap()));
-    let w = ui.as_weak();
+    let cl = close_later.clone();
+    // Back to the full window: the mini player is no longer needed.
+    pip.on_restore(move || {
+        show_main(&w.unwrap());
+        cl();
+    });
+    let cl = close_later.clone();
+    pip.on_close_pip(move || cl());
+    let pw = pip.as_weak();
+    pip.on_drag(move |dx, dy| {
+        let Some(p) = pw.upgrade() else { return };
+        let win = p.window();
+        let k = win.scale_factor();
+        let pos = win.position();
+        win.set_position(slint::PhysicalPosition::new(pos.x + (dx * k).round() as i32, pos.y + (dy * k).round() as i32));
+    });
+    let pw = pip.as_weak();
+    pip.on_resize(move |dx, dy| {
+        let Some(p) = pw.upgrade() else { return };
+        let win = p.window();
+        let size = win.size().to_logical(win.scale_factor());
+        win.set_size(slint::LogicalSize::new((size.width + dx).max(240.0), (size.height + dy).max(96.0)));
+    });
     pip.window().on_close_requested(move || {
-        let w = w.clone();
-        // Not while the window is still dispatching this event.
-        slint::Timer::single_shot(Duration::ZERO, move || {
-            if let Some(ui) = w.upgrade() {
-                close_pip(&ui);
-            }
-        });
+        close_later();
         slint::CloseRequestResponse::HideWindow
     });
     let _ = pip.show();
@@ -1161,6 +1340,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             g.set_playlists(ModelRc::default());
             g.set_home(ModelRc::default());
             g.set_page(0);
+            with(|s| s.history.clear());
         }
         UiMsg::LoginFailed(msg) => {
             g.set_busy(false);
@@ -1179,7 +1359,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 g.set_home(ModelRc::default());
                 g.set_home_loading(true);
                 g.set_page(0);
-                g.set_back_page(0);
+                with(|s| s.history.clear());
             }
         }
         UiMsg::Busy(b) => g.set_busy(b),
@@ -1262,6 +1442,13 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                     .or_else(|| page.tracks.first().and_then(|t| pick_thumb(&t.thumbs, PLAYLIST_THUMB)))
                     .unwrap_or_default();
                 s.page_info = SavedPlaylist { id: browse_id.clone(), title: title.clone(), subtitle: subtitle.clone(), thumb };
+                // "再生" usually follows: have the first song's stream ready (one yt-dlp run).
+                if let Some(t) = page.tracks.first() {
+                    let key = (t.video_id.clone(), quality(s));
+                    if cached_stream(s, &key.0).is_none() && s.pending.insert(key.clone()) {
+                        s.resolver.request(&song_ref(t), key.1, false);
+                    }
+                }
                 (model, header)
             });
             g.set_tracks(ModelRc::from(model));
@@ -1322,10 +1509,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 s.lyrics.insert(video_id, lyrics.clone());
             });
             if is_now {
-                let (text, src) = lyrics.unwrap_or_default();
-                g.set_lyrics_text(text.into());
-                g.set_lyrics_source(src.into());
-                g.set_lyrics_loading(false);
+                show_lyrics(ui, lyrics.as_ref());
             }
         }
         UiMsg::Loudness { video_id, db } => {
@@ -1494,7 +1678,21 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
     let g = ui.global::<AppState>();
     match m {
         MpvMsg::Pos(t) => {
-            with(|s| s.position = t);
+            // Follow synced lyrics (slightly early, so the line is there when it is sung).
+            let line = with(|s| {
+                s.position = t;
+                if s.lyric_times.is_empty() {
+                    return None;
+                }
+                let i = s.lyric_times.partition_point(|&x| x <= t + 0.3) as i32 - 1;
+                (i != s.lyric_now).then(|| {
+                    s.lyric_now = i;
+                    i
+                })
+            });
+            if let Some(i) = line {
+                g.set_lyrics_current(i);
+            }
             g.set_position(t as f32);
             g.set_position_text(fmt_time(t));
         }
@@ -1688,7 +1886,7 @@ mod tests {
         st.eq_enabled = true;
         st.eq[0] = 3.0;
         let f = audio_filter(&st);
-        assert!(f.starts_with("lavfi=[dynaudnorm=f=100:g=31:m=20.0"), "{f}");
+        assert!(f.starts_with("lavfi=[dynaudnorm=f=50:g=5:m=30.0:p=0.95:r=0.2,"), "{f}");
         assert!(f.contains("equalizer=f=31:t=o:w=1:g=3,alimiter"), "{f}");
     }
 
@@ -1704,7 +1902,7 @@ mod tests {
         });
         let resolver = Resolver::new(1, post);
         let t0 = Instant::now();
-        resolver.request("jNQXAC9IVRw", 0, true);
+        resolver.request(&SongRef { video_id: "jNQXAC9IVRw".into(), ..Default::default() }, 0, true);
         let stream = loop {
             if let UiMsg::Resolved { result, .. } = rx.recv_timeout(Duration::from_secs(60)).expect("timeout") {
                 break result.expect("resolve failed");
@@ -1747,6 +1945,44 @@ bogus chain errors: {bad:?}");
         assert!(!bad.is_empty(), "errors are not reported");
         println!("time-pos reached {played:.1}s; devices: {:?}", m.get_property_string("audio-device-list").map(|s| s.len()));
         assert!(played >= 2.0, "playback did not progress");
+    }
+
+    /// Prints how long mpv takes from loadfile to audible output, with and without leveling.
+    /// `cargo test startup_latency -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn startup_latency() {
+        let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
+        let tx = std::sync::Mutex::new(tx);
+        let post: Poster = Arc::new(move |m| {
+            let _ = tx.lock().unwrap().send(m);
+        });
+        let resolver = Resolver::new(1, post);
+        let t0 = Instant::now();
+        resolver.request(&SongRef { video_id: "jNQXAC9IVRw".into(), ..Default::default() }, 0, true);
+        let stream = loop {
+            if let UiMsg::Resolved { result, .. } = rx.recv_timeout(Duration::from_secs(60)).expect("timeout") {
+                break result.expect("resolve failed");
+            }
+        };
+        println!("resolved in {:?}", t0.elapsed());
+        let m = setup_mpv().expect("mpv");
+        m.set_property_f64("volume", 0.0).unwrap();
+        for (name, level) in [("plain", false), ("leveling", true), ("plain", false)] {
+            let st = store::Settings { level, normalize: false, ..Default::default() };
+            m.set_property_string("af", &audio_filter(&st)).unwrap();
+            let t = Instant::now();
+            mpv_load(&m, &stream, "replace").expect("loadfile");
+            let mut first = None;
+            while t.elapsed() < Duration::from_secs(20) && first.is_none() {
+                if let Some(Event::Property { id: PROP_TIME, value: PropValue::Double(p) }) = m.wait_event(0.05) {
+                    if p > 0.05 {
+                        first = Some(t.elapsed());
+                    }
+                }
+            }
+            println!("{name}: first audio after {first:?}");
+        }
     }
 }
 
@@ -1822,10 +2058,13 @@ fn main() {
             radio_seed: None,
             radio_wait: false,
             streams: HashMap::new(),
+            history: Vec::new(),
             pending: HashSet::new(),
             loudness: HashMap::new(),
             loudness_req: HashSet::new(),
             lyrics: HashMap::new(),
+            lyric_times: Vec::new(),
+            lyric_now: -1,
             lyrics_req: HashSet::new(),
             comments: HashMap::new(),
             comments_req: HashSet::new(),
@@ -1844,6 +2083,7 @@ fn main() {
     });
     let _ = with(|s| apply_audio(s));
     push_settings(&ui);
+    push_sources(&ui);
     refresh_sidebar(&ui);
 
     let g = ui.global::<AppState>();
@@ -2096,19 +2336,14 @@ fn main() {
             return;
         }
         match with(|s| s.lyrics.get(&vid).cloned()) {
-            Some(l) => {
-                let (text, src) = l.unwrap_or_default();
-                g.set_lyrics_text(text.into());
-                g.set_lyrics_source(src.into());
-                g.set_lyrics_loading(false);
-            }
+            Some(l) => show_lyrics(&ui, l.as_ref()),
             None => {
-                g.set_lyrics_text("".into());
-                g.set_lyrics_source("".into());
+                show_lyrics(&ui, None);
                 g.set_lyrics_loading(true);
                 with(|s| {
+                    let Some(t) = current_track(s).filter(|t| t.video_id == vid).cloned() else { return };
                     if s.lyrics_req.insert(vid.clone()) {
-                        let _ = s.api.send(ApiCmd::Lyrics(vid));
+                        lyrics::spawn(song_ref(&t), enabled_ids(&s.saved.settings.lyric_sources), s.saved.settings.prefer_synced, s.post.clone());
                     }
                 });
             }
@@ -2139,7 +2374,14 @@ fn main() {
     });
 
     let w = ui.as_weak();
-    g.on_settings_changed(move || read_settings(&w.unwrap()));
+    g.on_settings_changed(move || {
+        let ui = w.unwrap();
+        let had = ui.global::<AppState>().get_prefer_synced() != with(|s| s.saved.settings.prefer_synced);
+        read_settings(&ui);
+        if had {
+            ui.global::<AppState>().invoke_want_lyrics();
+        }
+    });
 
     let w = ui.as_weak();
     g.on_set_eq(move |i, v| {
@@ -2162,9 +2404,54 @@ fn main() {
     });
 
     let w = ui.as_weak();
-    g.on_refresh_devices(move || refresh_devices(&w.unwrap()));
+    g.on_refresh_devices(move || {
+        // Called when the settings page opens: also pick up newly installed add-ons.
+        let ui = w.unwrap();
+        refresh_devices(&ui);
+        push_sources(&ui);
+    });
     let w = ui.as_weak();
     g.on_set_device(move |i| set_device(&w.unwrap(), i.max(0) as usize));
+    g.on_navigated(|from, to| with(|s| nav_push(s, from, to)));
+    let w = ui.as_weak();
+    g.on_lyrics_seek(move |t| w.unwrap().global::<AppState>().invoke_seek(t));
+    let w = ui.as_weak();
+    g.on_source_move(move |kind, i, delta| {
+        with(|s| {
+            let st = &mut s.saved.settings;
+            let list = if kind == 0 { &mut st.stream_sources } else { &mut st.lyric_sources };
+            let j = i + delta;
+            if i >= 0 && j >= 0 && (i as usize) < list.len() && (j as usize) < list.len() {
+                list.swap(i as usize, j as usize);
+            }
+        });
+        sources_changed(&w.unwrap(), kind);
+    });
+    let w = ui.as_weak();
+    g.on_source_toggle(move |kind, i, on| {
+        with(|s| {
+            let st = &mut s.saved.settings;
+            let list = if kind == 0 { &mut st.stream_sources } else { &mut st.lyric_sources };
+            if let Some(p) = list.get_mut(i.max(0) as usize) {
+                p.enabled = on;
+            }
+        });
+        sources_changed(&w.unwrap(), kind);
+    });
+    let w = ui.as_weak();
+    g.on_open_addons_folder(move || {
+        let dir = addons::addons_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        #[cfg(windows)]
+        let r = std::process::Command::new("explorer").arg(&dir).spawn();
+        #[cfg(not(windows))]
+        let r = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        if r.is_err() {
+            show_toast(&w.unwrap(), format!("フォルダ: {}", dir.display()));
+        }
+    });
+    let w = ui.as_weak();
+    g.on_go_back(move || nav_back(&w.unwrap()));
 
     if let Some(e) = mpv_error {
         let w = ui.as_weak();

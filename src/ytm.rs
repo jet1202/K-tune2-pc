@@ -9,6 +9,24 @@ const ORIGIN: &str = "https://music.youtube.com";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 /// "Songs" filter for search (same value ytmusicapi uses).
 const SEARCH_SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
+/// "Videos" filter for search.
+const SEARCH_VIDEOS: &str = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
+
+/// Lowercase, without spaces, punctuation and bracketed suffixes like "(Official Video)".
+pub fn normalize(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in s.chars() {
+        match c {
+            '(' | '（' | '[' | '［' | '【' => depth += 1,
+            ')' | '）' | ']' | '］' | '】' => depth = (depth - 1).max(0),
+            _ if depth > 0 => {}
+            c if c.is_alphanumeric() => out.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Thumb {
@@ -32,6 +50,8 @@ pub struct Track {
     pub album: String,
     pub duration: String,
     pub thumbs: Vec<Thumb>,
+    /// Some(true) = song (official audio track), Some(false) = video (MV / upload), None = unknown.
+    pub audio: Option<bool>,
 }
 
 /// A playlist or album page.
@@ -226,6 +246,31 @@ impl Client {
         Ok(tracks)
     }
 
+    /// Search restricted to videos (music videos / uploads).
+    pub fn search_videos(&self, query: &str) -> Result<Vec<Track>, String> {
+        let v = self.post("search", json!({ "query": query, "params": SEARCH_VIDEOS }), "")?;
+        let mut tracks = Vec::new();
+        collect_tracks(&v, &mut tracks);
+        Ok(tracks)
+    }
+
+    /// The other version of a song: its official audio (`want_audio`) or its music video,
+    /// found by searching "title artist" and matching title and artist loosely.
+    pub fn find_version(&self, title: &str, artist: &str, want_audio: bool) -> Option<String> {
+        let q = format!("{title} {artist}");
+        let list = if want_audio { self.search_songs(&q) } else { self.search_videos(&q) }.ok()?;
+        let (nt, na) = (normalize(title), normalize(artist.split(['、', ',', '&']).next().unwrap_or(artist)));
+        list.into_iter()
+            .take(6)
+            .find(|t| {
+                let (tt, ta) = (normalize(&t.title), normalize(&t.artist));
+                let title_ok = !nt.is_empty() && (tt.contains(&nt) || (nt.contains(&tt) && !tt.is_empty()));
+                let artist_ok = na.is_empty() || ta.contains(&na) || (na.contains(&ta) && !ta.is_empty()) || tt.contains(&na);
+                title_ok && artist_ok
+            })
+            .map(|t| t.video_id)
+    }
+
     /// Home feed shelves (first page plus a couple of continuations).
     pub fn home(&self) -> Result<Vec<HomeShelf>, String> {
         let mut v = self.post("browse", json!({ "browseId": "FEmusic_home" }), "")?;
@@ -297,6 +342,82 @@ impl Client {
             None => Ok(None),
         }
     }
+}
+
+/// Top-level comments of a video straight from www.youtube.com's InnerTube `next` endpoint
+/// (anonymous, "top comments" order): (author, text, likes, time). Much faster than yt-dlp,
+/// which resolves the whole video first.
+pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, String, String, String)>, String> {
+    const WWW: &str = "https://www.youtube.com";
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout(Duration::from_secs(15))
+        .user_agent(UA)
+        .build();
+    let (y, m, d) = civil_from_days(now_secs().div_euclid(86400));
+    let ctx = json!({ "client": { "clientName": "WEB", "clientVersion": format!("2.{y:04}{m:02}{d:02}.00.00"), "hl": "ja", "gl": "JP" } });
+    let call = |mut body: Value| -> Result<Value, String> {
+        body["context"] = ctx.clone();
+        agent
+            .post(&format!("{WWW}/youtubei/v1/next?prettyPrint=false"))
+            .set("Content-Type", "application/json")
+            .set("Accept-Language", "ja,en;q=0.8")
+            .set("Origin", WWW)
+            .set("Referer", &format!("{WWW}/watch?v={video_id}"))
+            .send_json(body)
+            .map_err(|e| format!("通信エラー: {e}"))?
+            .into_json::<Value>()
+            .map_err(|e| format!("応答を解析できません: {e}"))
+    };
+    let token_in = |items: &Value| -> Option<String> {
+        items.as_array()?.iter().rev().find_map(|i| {
+            i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"]
+                .as_str()
+                .or_else(|| find_key(&i["continuationItemRenderer"], "token").and_then(Value::as_str))
+                .map(str::to_string)
+        })
+    };
+
+    let first = call(json!({ "videoId": video_id }))?;
+    let section = first["contents"]["twoColumnWatchNextResults"]["results"]["results"]["contents"]
+        .as_array()
+        .and_then(|a| a.iter().find(|c| c["itemSectionRenderer"]["sectionIdentifier"] == "comment-item-section"));
+    let Some(mut token) = section.and_then(|s| token_in(&s["itemSectionRenderer"]["contents"])) else {
+        return Err("この動画のコメントはオフになっているか、取得できません".into());
+    };
+
+    let mut out = Vec::new();
+    for _ in 0..pages.max(1) {
+        let v = call(json!({ "continuation": token }))?;
+        let mut payloads = Vec::new();
+        collect_key(&v["frameworkUpdates"], "commentEntityPayload", &mut payloads);
+        for p in payloads {
+            if p["properties"]["replyLevel"].as_u64().unwrap_or(0) != 0 {
+                continue;
+            }
+            out.push((
+                p["author"]["displayName"].as_str().unwrap_or_default().to_string(),
+                p["properties"]["content"]["content"].as_str().unwrap_or_default().to_string(),
+                p["toolbar"]["likeCountNotliked"].as_str().unwrap_or_default().trim().to_string(),
+                p["properties"]["publishedTime"].as_str().unwrap_or_default().to_string(),
+            ));
+        }
+        // The next page's token is the last continuation item of this page.
+        let mut items = Vec::new();
+        for e in v["onResponseReceivedEndpoints"].as_array().into_iter().flatten() {
+            for k in ["reloadContinuationItemsCommand", "appendContinuationItemsAction"] {
+                items.push(&e[k]["continuationItems"]);
+            }
+        }
+        match items.into_iter().rev().find_map(token_in) {
+            Some(t) if t != token => token = t,
+            _ => break,
+        }
+    }
+    if out.is_empty() {
+        return Err("コメントが見つかりませんでした".into());
+    }
+    Ok(out)
 }
 
 fn context() -> Value {
@@ -447,6 +568,7 @@ fn parse_home_item(v: &Value) -> Option<HomeItem> {
             title: title.clone(),
             artist,
             thumbs: thumbs.clone(),
+            audio: video_kind(nav),
             ..Default::default()
         };
         return Some(HomeItem { title, subtitle, thumbs, target: HomeTarget::Song(track) });
@@ -458,6 +580,11 @@ fn parse_home_item(v: &Value) -> Option<HomeItem> {
         thumbs: t.thumbs.clone(),
         target: HomeTarget::Song(t),
     })
+}
+
+/// Song or video, from the musicVideoType of the item's watch endpoint.
+fn video_kind(v: &Value) -> Option<bool> {
+    find_key(v, "musicVideoType").and_then(Value::as_str).map(|t| t == "MUSIC_VIDEO_TYPE_ATV")
 }
 
 fn collect_tracks(v: &Value, out: &mut Vec<Track>) {
@@ -496,7 +623,7 @@ fn parse_track(r: &Value) -> Option<Track> {
     if album.is_empty() && parts.len() >= 2 {
         album = parts[1].to_string();
     }
-    Some(Track { video_id: video_id.to_string(), title, artist, album, duration, thumbs: thumbs_of(&r["thumbnail"]) })
+    Some(Track { video_id: video_id.to_string(), title, artist, album, duration, thumbs: thumbs_of(&r["thumbnail"]), audio: video_kind(r) })
 }
 
 /// Item of a "next"/radio panel.
@@ -519,6 +646,7 @@ fn parse_panel_item(n: &Value) -> Option<Track> {
         album,
         duration: runs_text(&n["lengthText"]),
         thumbs: thumbs_of(&n["thumbnail"]),
+        audio: video_kind(n),
     })
 }
 
@@ -568,6 +696,26 @@ mod tests {
         let lyrics = c.lyrics("x8VYWazR5mE").expect("lyrics");
         println!("lyrics: {:?}", lyrics.as_ref().map(|(t, s)| (t.chars().count(), s)));
         assert!(lyrics.is_some());
+    }
+
+    #[test]
+    #[ignore]
+    fn live_find_version() {
+        let c = Client::anonymous();
+        let mv = c.find_version("ライラック", "Mrs. GREEN APPLE", false);
+        let audio = c.find_version("ライラック", "Mrs. GREEN APPLE", true);
+        let songs = c.search_songs("ライラック Mrs. GREEN APPLE").unwrap();
+        println!("mv={mv:?} audio={audio:?} first song kind={:?}", songs.first().map(|t| (&t.video_id, t.audio)));
+        assert!(mv.is_some() && audio.is_some() && mv != audio);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_comments() {
+        let t = std::time::Instant::now();
+        let c = video_comments("ony539T074w", 2).expect("comments");
+        println!("{} comments in {:?}; first = {:?}", c.len(), t.elapsed(), c.first());
+        assert!(c.len() >= 20 && c.iter().all(|x| !x.0.is_empty() && !x.1.is_empty()));
     }
 
     #[test]

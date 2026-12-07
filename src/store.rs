@@ -47,6 +47,47 @@ pub struct Settings {
     pub discord: bool,
     /// Windows: the close button hides the window into the tray.
     pub close_to_tray: bool,
+    /// Where streams come from, in priority order: "ytm", "mv", "addon:<name>".
+    pub stream_sources: Vec<SourcePref>,
+    /// Where lyrics come from, in priority order: "lrclib", "ytm", "lrcred", "kugou".
+    pub lyric_sources: Vec<SourcePref>,
+    /// Use synced lyrics from a lower-priority provider rather than plain ones.
+    pub prefer_synced: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SourcePref {
+    pub id: String,
+    pub enabled: bool,
+}
+
+fn prefs(list: &[(&str, bool)]) -> Vec<SourcePref> {
+    list.iter().map(|(id, enabled)| SourcePref { id: id.to_string(), enabled: *enabled }).collect()
+}
+
+pub fn default_stream_sources() -> Vec<SourcePref> {
+    prefs(&[("ytm", true), ("mv", true)])
+}
+
+pub fn default_lyric_sources() -> Vec<SourcePref> {
+    prefs(&[("lrclib", true), ("ytm", true), ("lrcred", true), ("kugou", true)])
+}
+
+/// Keeps the saved order and switches, drops unknown ids and appends new ones with their
+/// default switch (add-ons default to off).
+pub fn merge_sources(saved: &[SourcePref], known: &[SourcePref]) -> Vec<SourcePref> {
+    let mut out: Vec<SourcePref> = Vec::new();
+    for s in saved {
+        if known.iter().any(|k| k.id == s.id) && !out.iter().any(|o| o.id == s.id) {
+            out.push(s.clone());
+        }
+    }
+    for k in known {
+        if !out.iter().any(|s| s.id == k.id) {
+            out.push(SourcePref { id: k.id.clone(), enabled: k.enabled });
+        }
+    }
+    out
 }
 
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -68,6 +109,9 @@ impl Default for Settings {
             sidebar_open: true,
             discord: true,
             close_to_tray: true,
+            stream_sources: default_stream_sources(),
+            lyric_sources: default_lyric_sources(),
+            prefer_synced: true,
         }
     }
 }

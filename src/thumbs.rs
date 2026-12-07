@@ -105,11 +105,9 @@ fn fetch(agent: &ureq::Agent, url: &str, size: u32) -> Result<SharedPixelBuffer<
         let h = img.width() * 9 / 16;
         img = img.crop_imm(0, (img.height() - h) / 2, img.width(), h);
     }
-    let (w, h) = (img.width(), img.height());
-    let s = w.min(h);
-    let mut img = img.crop_imm((w - s) / 2, (h - s) / 2, s, s);
-    if s > size {
-        img = img.resize_exact(size, size, FilterType::Triangle);
+    // Keep the aspect ratio (the UI fits the whole picture); only shrink to `size` on the long side.
+    if img.width().max(img.height()) > size {
+        img = img.resize(size, size, FilterType::Triangle);
     }
     let rgba = img.to_rgba8();
     Ok(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
