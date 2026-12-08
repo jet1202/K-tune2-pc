@@ -84,11 +84,17 @@ fn activity(p: &Playing) -> Activity<'_> {
     assets = assets.large_text(pad(&large_text));
     let mut a = Activity::new()
         .activity_type(ActivityType::Listening)
-        .status_display_type(StatusDisplayType::Details)
+        // "Listening to <song>" instead of the registered app name, in the activity card
+        // and in the status under the user name.
+        .name(pad(&p.title))
+        .status_display_type(StatusDisplayType::Name)
         .details(pad(&p.title))
         .state(pad(&if p.paused { tr!("{}（一時停止中）", "{} (paused)", "{} (متوقف مؤقتًا)", "{} (paŭzita)", p.artist) } else { p.artist.clone() }))
         .assets(assets)
-        .buttons(vec![Button::new(tr!("YouTube Music で聴く", "Listen on YouTube Music", "استمع على YouTube Music", "Aŭskulti en YouTube Music"), url)]);
+        .buttons(vec![
+            Button::new(tr!("YouTube Music で聴く", "Listen on YouTube Music", "استمع على YouTube Music", "Aŭskulti en YouTube Music"), url),
+            Button::new("GitHub", env!("CARGO_PKG_REPOSITORY")),
+        ]);
     if !p.paused {
         let mut ts = Timestamps::new().start(p.start_ms);
         if p.end_ms > p.start_ms {
@@ -97,6 +103,59 @@ fn activity(p: &Playing) -> Activity<'_> {
         a = a.timestamps(ts);
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_shows_the_song_and_links() {
+        let p = Playing {
+            video_id: "abc".into(),
+            title: "アイドル".into(),
+            artist: "YOASOBI".into(),
+            album: String::new(),
+            art_url: String::new(),
+            paused: false,
+            start_ms: 1,
+            end_ms: 2,
+        };
+        let v = serde_json::to_value(activity(&p)).unwrap();
+        assert_eq!(v["name"], "アイドル");
+        assert_eq!(v["details"], "アイドル");
+        assert_eq!(v["status_display_type"], 0); // Name
+        let buttons = v["buttons"].as_array().unwrap();
+        assert_eq!(buttons[0]["url"], "https://music.youtube.com/watch?v=abc");
+        assert_eq!(buttons[1]["label"], "GitHub");
+        assert_eq!(buttons[1]["url"], "https://github.com/virtual-ict-lab/K-tune2-pc");
+    }
+
+    /// Needs a running Discord: prints what Discord answers to SET_ACTIVITY.
+    #[test]
+    #[ignore]
+    fn live_discord_reply() {
+        let p = Playing {
+            video_id: "ZRtdQ81jPUQ".into(),
+            title: "アイドル".into(),
+            artist: "YOASOBI".into(),
+            album: "アイドル".into(),
+            art_url: String::new(),
+            paused: false,
+            start_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64,
+            end_ms: 0,
+        };
+        let mut c = DiscordIpcClient::new(APP_ID);
+        c.connect().expect("connect");
+        c.set_activity(activity(&p)).expect("set");
+        let (op, v) = c.recv().expect("recv");
+        println!("op={op} reply={}", serde_json::to_string_pretty(&v).unwrap());
+        std::thread::sleep(Duration::from_secs(
+            std::env::var("HOLD").ok().and_then(|s| s.parse().ok()).unwrap_or(2),
+        ));
+        let _ = c.clear_activity();
+        let _ = c.close();
+    }
 }
 
 fn run(rx: Receiver<Option<Playing>>) {
