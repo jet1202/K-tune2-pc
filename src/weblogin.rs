@@ -1,7 +1,10 @@
 //! "Log in with the browser": opens Chrome / Edge / Brave with a throwaway profile on the YouTube
-//! Music sign-in page, waits until the user has signed in and reads the youtube.com cookies over
-//! the DevTools protocol. The profile (and with it every cookie of that browser session) is
-//! deleted afterwards; only the youtube.com cookies end up in K-tune's account file.
+//! Music sign-in page. While the user signs in the browser is a plain one – Google refuses to sign
+//! in browsers that are remote controlled ("This browser or app may not be secure"). Once the
+//! window shows YouTube Music (or the user closed it) the browser is closed, the same profile is
+//! reopened headless with the DevTools protocol and the youtube.com cookies are read from it.
+//! The profile (and with it every cookie of that browser session) is deleted afterwards; only the
+//! youtube.com cookies end up in K-tune's account file.
 
 use crate::auth::{config_dir, Cookie, CookieJar};
 use serde_json::{json, Value};
@@ -65,6 +68,21 @@ fn find_browser() -> Option<PathBuf> {
     }
 }
 
+/// True while a browser has the profile open (it keeps "lockfile" open exclusively). Edge may
+/// relaunch itself right after starting, so the process we started is no sign of it.
+fn profile_in_use(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let lock = dir.join("lockfile");
+        lock.exists() && std::fs::remove_file(&lock).is_err()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        false
+    }
+}
+
 /// Removes the throwaway profile; the browser may hold its files for a moment after exiting.
 fn remove_profile(dir: &Path) {
     for _ in 0..20 {
@@ -75,14 +93,50 @@ fn remove_profile(dir: &Path) {
     }
 }
 
-struct Session {
+/// Deletes the throwaway profile when the login ends, however it ends.
+struct Profile(PathBuf);
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        remove_profile(&self.0);
+    }
+}
+
+struct Browser {
     child: Child,
-    dir: PathBuf,
     ws: Option<WebSocket<TcpStream>>,
     next_id: u64,
 }
 
-impl Session {
+impl Browser {
+    fn launch(exe: &Path, profile: &Path, args: &[&str]) -> Result<Self, String> {
+        let mut cmd = Command::new(exe);
+        cmd.arg(format!("--user-data-dir={}", profile.display()))
+            // Without the last one Edge restarts itself as another process when started by an app.
+            .args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--edge-skip-compat-layer-relaunch"])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = cmd.spawn().map_err(|e| format!("ブラウザを起動できません: {e}"))?;
+        Ok(Browser { child, ws: None, next_id: 0 })
+    }
+
+    fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn wait_exit(&mut self, limit: Duration) -> bool {
+        let t = Instant::now();
+        while !self.exited() {
+            if t.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        true
+    }
+
     fn call(&mut self, method: &str) -> Result<Value, String> {
         let ws = self.ws.as_mut().ok_or("not connected")?;
         self.next_id += 1;
@@ -105,46 +159,118 @@ impl Session {
         }
     }
 
-    fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        if !self.exited() {
-            let _ = self.call("Browser.close");
-            let t = Instant::now();
-            while !self.exited() && t.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(Duration::from_millis(100));
+    /// Connects to the DevTools endpoint the browser writes into its profile once it listens.
+    fn connect(&mut self, profile: &Path) -> Result<(), String> {
+        let file = profile.join("DevToolsActivePort");
+        let t = Instant::now();
+        let (port, path) = loop {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let mut l = text.lines();
+                if let (Some(port), Some(path)) = (l.next(), l.next()) {
+                    if !port.trim().is_empty() && path.starts_with('/') {
+                        break (port.trim().to_string(), path.trim().to_string());
+                    }
+                }
             }
+            if self.exited() || t.elapsed() > Duration::from_secs(30) {
+                return Err("ブラウザと接続できませんでした。".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
+        let url = format!("ws://127.0.0.1:{port}{path}");
+        let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
+        self.ws = Some(ws);
+        Ok(())
+    }
+
+    /// Closes the browser the way the user would (so it writes its cookies to disk).
+    fn close(&mut self) {
+        if self.exited() {
+            return;
+        }
+        if self.ws.is_some() {
+            let _ = self.call("Browser.close");
+        } else {
+            #[cfg(windows)]
+            for w in windows_of(self.child.id()) {
+                w.close();
+            }
+        }
+        if !self.wait_exit(Duration::from_secs(15)) {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
         self.ws = None;
-        remove_profile(&self.dir);
     }
 }
 
-/// The DevTools endpoint the browser writes into its profile once it listens.
-fn wait_endpoint(s: &mut Session) -> Result<String, String> {
-    let file = s.dir.join("DevToolsActivePort");
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(30) {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            let mut l = text.lines();
-            if let (Some(port), Some(path)) = (l.next(), l.next()) {
-                if !port.trim().is_empty() && path.starts_with('/') {
-                    return Ok(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if !self.exited() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+use std::ffi::c_void;
+
+#[cfg(windows)]
+struct Window {
+    hwnd: *mut c_void,
+    title: String,
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn EnumWindows(cb: extern "system" fn(*mut c_void, isize) -> i32, param: isize) -> i32;
+    fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+    fn GetWindowTextW(hwnd: *mut c_void, buf: *mut u16, len: i32) -> i32;
+    fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+    fn PostMessageW(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> i32;
+}
+
+#[cfg(windows)]
+impl Window {
+    fn close(&self) {
+        const WM_CLOSE: u32 = 0x0010;
+        // SAFETY: posting a message to a window handle is harmless even if it is gone by now.
+        unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
+    }
+}
+
+/// Visible top level windows of a process.
+#[cfg(windows)]
+fn windows_of(pid: u32) -> Vec<Window> {
+    struct Find {
+        pid: u32,
+        out: Vec<Window>,
+    }
+    extern "system" fn cb(hwnd: *mut c_void, param: isize) -> i32 {
+        // SAFETY: `param` is the `Find` passed below, alive for the whole EnumWindows call.
+        let f = unsafe { &mut *(param as *mut Find) };
+        let mut pid = 0u32;
+        let mut buf = [0u16; 512];
+        // SAFETY: valid window handle from EnumWindows and a buffer of the given size.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == f.pid && IsWindowVisible(hwnd) != 0 {
+                let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+                if n > 0 {
+                    f.out.push(Window { hwnd, title: String::from_utf16_lossy(&buf[..n]) });
                 }
             }
         }
-        if s.exited() {
-            return Err("ブラウザがすぐに終了しました。ほかのウィンドウを閉じてから、もう一度試してください。".into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
+        1
     }
-    Err("ブラウザと接続できませんでした。".into())
+    let mut f = Find { pid, out: Vec::new() };
+    // SAFETY: the callback only touches `f` through the pointer we pass.
+    unsafe { EnumWindows(cb, &mut f as *mut Find as isize) };
+    f.out
 }
 
 fn to_jar(cookies: &Value) -> CookieJar {
@@ -157,7 +283,6 @@ fn to_jar(cookies: &Value) -> CookieJar {
             domain,
             path: c["path"].as_str().unwrap_or("/").to_string(),
             secure: c["secure"].as_bool().unwrap_or(false),
-            // Session cookies (-1) are kept for a year like a browser that is never closed.
             expires: if expires > 0.0 { expires as i64 } else { crate::auth::now_secs() + 365 * 86400 },
             name: c["name"].as_str().unwrap_or_default().to_string(),
             value: c["value"].as_str().unwrap_or_default().to_string(),
@@ -175,73 +300,97 @@ pub fn login(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
         return Err("ブラウザでのログインはすでに進行中です。".into());
     }
     CANCEL.store(false, Ordering::SeqCst);
-    let r = run(status);
+    let r = run(status, SIGN_IN);
     RUNNING.store(false, Ordering::SeqCst);
     r
 }
 
-fn run(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
+fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
     let exe = find_browser().ok_or(
-        "Chrome / Edge / Brave が見つかりませんでした。下の「Cookie を貼り付け」でログインしてください。",
+        "Chrome / Edge / Brave が見つかりませんでした。下の「ほかの方法」でログインしてください。",
     )?;
-    let dir = profile_dir();
-    remove_profile(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(&exe);
-    cmd.arg(format!("--user-data-dir={}", dir.display()))
-        .args([
-            "--remote-debugging-port=0",
-            "--remote-debugging-address=127.0.0.1",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-sync",
-            "--new-window",
-            SIGN_IN,
-        ]);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let child = cmd.spawn().map_err(|e| format!("ブラウザを起動できません: {e}"))?;
-    let mut s = Session { child, dir, ws: None, next_id: 0 };
+    let profile = Profile(profile_dir());
+    remove_profile(&profile.0);
+    std::fs::create_dir_all(&profile.0).map_err(|e| e.to_string())?;
 
-    let url = wait_endpoint(&mut s)?;
-    let port = url.trim_start_matches("ws://127.0.0.1:").split('/').next().unwrap_or_default().to_string();
-    let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
-    let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
-    s.ws = Some(ws);
-    status("開いたブラウザで Google アカウントにログインしてください。ログインが終わると自動で取り込みます。");
-
+    // 1. A plain browser window for the user to sign in.
+    let mut b = Browser::launch(&exe, &profile.0, &["--new-window", start_url])?;
+    status("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。");
     let t = Instant::now();
-    let mut signed_in: Option<Instant> = None;
+    #[cfg(windows)]
+    let mut no_window_since: Option<Instant> = None;
+    let mut relaunched = false;
     loop {
-        std::thread::sleep(Duration::from_millis(1000));
+        std::thread::sleep(Duration::from_millis(700));
         if CANCEL.load(Ordering::SeqCst) {
             return Err(String::new());
         }
-        if s.exited() {
-            return Err("ブラウザが閉じられたため、ログインを中止しました。".into());
+        if b.exited() {
+            if !profile_in_use(&profile.0) {
+                break;
+            }
+            // The browser restarted as a process we do not know: wait for the user to close it.
+            if !relaunched {
+                relaunched = true;
+                status("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。");
+            }
+            if t.elapsed() > GIVE_UP {
+                return Err("時間切れのため、ログインを中止しました。".into());
+            }
+            continue;
         }
         if t.elapsed() > GIVE_UP {
             return Err("時間切れのため、ログインを中止しました。".into());
         }
-        let cookies = match s.call("Storage.getCookies") {
-            Ok(r) => r["cookies"].clone(),
-            Err(_) if s.exited() => return Err("ブラウザが閉じられたため、ログインを中止しました。".into()),
-            Err(e) => return Err(format!("ブラウザとの通信に失敗しました: {e}")),
-        };
-        let jar = to_jar(&cookies);
-        if jar.sapisid().is_none() {
-            continue;
-        }
-        // Signed in to Google; give youtube.com a moment to finish its own sign-in redirect
-        // (LOGIN_INFO) before taking the cookies.
-        let since = *signed_in.get_or_insert_with(|| {
-            status("ログインを確認しました。取り込み中…");
-            Instant::now()
-        });
-        if jar.get("LOGIN_INFO").is_some() || since.elapsed() > Duration::from_secs(10) {
-            return Ok(jar);
+        #[cfg(windows)]
+        {
+            let wins = windows_of(b.child.id());
+            // After the sign-in Google sends the window on to music.youtube.com.
+            if t.elapsed() > Duration::from_secs(3)
+                && wins.iter().any(|w| w.title.contains("YouTube Music") && !w.title.contains("Google"))
+            {
+                // Let the page finish YouTube's own sign-in redirect.
+                std::thread::sleep(Duration::from_secs(3));
+                break;
+            }
+            // The window was closed but the browser keeps running in the background.
+            if wins.is_empty() {
+                let since = *no_window_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(5) && t.elapsed() > Duration::from_secs(10) {
+                    break;
+                }
+            } else {
+                no_window_since = None;
+            }
         }
     }
+    status("ログイン情報を取り込み中…");
+    b.close();
+    drop(b);
+    let t = Instant::now();
+    while profile_in_use(&profile.0) {
+        if t.elapsed() > Duration::from_secs(20) {
+            return Err("ログイン用のブラウザが閉じられませんでした。ブラウザを閉じてから、もう一度試してください。".into());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    // 2. The same profile headless, to read its cookies (the browser decrypts them for us).
+    let mut b = Browser::launch(
+        &exe,
+        &profile.0,
+        &["--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "about:blank"],
+    )?;
+    b.connect(&profile.0)?;
+    let cookies = b.call("Storage.getCookies").map_err(|e| format!("ログイン情報を読み取れませんでした: {e}"))?;
+    b.close();
+    let jar = to_jar(&cookies["cookies"]);
+    #[cfg(test)]
+    println!("youtube cookies read: {:?}", jar.cookies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
+    if jar.sapisid().is_none() {
+        return Err("ログイン情報が見つかりませんでした。ブラウザで YouTube Music の画面が表示されるまでログインを進めてください。".into());
+    }
+    Ok(jar)
 }
 
 #[cfg(test)]
@@ -259,6 +408,38 @@ mod tests {
         let r = login(&|m| println!("status: {m}"));
         println!("browser: {:?}", find_browser());
         assert_eq!(r.err().as_deref(), Some(""));
+        assert!(!profile_dir().exists());
+    }
+
+    /// The lock file tells whether a browser has the profile open.
+    #[test]
+    #[ignore]
+    fn lockfile_tracks_browser() {
+        let exe = find_browser().unwrap();
+        let dir = config_dir().join("login-browser-locktest");
+        remove_profile(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!profile_in_use(&dir));
+        let mut b = Browser::launch(&exe, &dir, &["--new-window", "about:blank"]).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(profile_in_use(&dir), "running browser not detected");
+        b.close();
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!profile_in_use(&dir), "closed browser still detected");
+        drop(b);
+        remove_profile(&dir);
+        assert!(!dir.exists());
+    }
+
+    /// The whole flow without a Google sign-in: the window shows YouTube Music, the browser is
+    /// closed, the cookies are read headless and – not being signed in – rejected.
+    #[test]
+    #[ignore]
+    fn whole_flow_signed_out() {
+        CANCEL.store(false, Ordering::SeqCst);
+        let r = run(&|m| println!("status: {m}"), "https://music.youtube.com/");
+        println!("result: {:?}", r.as_ref().map(|j| j.cookies.len()));
+        assert!(r.err().unwrap().starts_with("ログイン情報が見つかりません"));
         assert!(!profile_dir().exists());
     }
 }

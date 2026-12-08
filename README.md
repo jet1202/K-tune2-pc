@@ -60,7 +60,7 @@ cargo run --release
 
 ## ログイン
 
-1. **ブラウザでログイン**（おすすめ）：K-tune 専用の使い捨てプロフィールで Chrome / Edge / Brave（Linux は Chrome / Chromium など）を開きます。いつも通り Google アカウントでログインすると、DevTools プロトコルで youtube.com の Cookie だけを取り込み、ブラウザを閉じてプロフィールを削除します。普段のブラウザには影響しません。
+1. **ブラウザでログイン**（おすすめ）：K-tune 専用の使い捨てプロフィールで Chrome / Edge / Brave（Linux は Chrome / Chromium など）を開きます。いつも通り Google アカウントでログインすると、ログイン中のブラウザには接続しません（Google が自動操作と判定してログインを拒否するため）。YouTube Music の画面になったらブラウザを閉じ、同じプロフィールをヘッドレスで開き直して DevTools プロトコルで youtube.com の Cookie だけを取り込み、プロフィールを削除します。普段のブラウザには影響しません。
 2. **ブラウザから取り込む**：yt-dlp の `--cookies-from-browser` を使います。Firefox なら確実に動きます。Chrome / Edge は App-Bound Encryption により失敗することがあります。
 3. **Cookie を貼り付け**：ブラウザで music.youtube.com を開き、F12 → ネットワーク → `browse` リクエスト → リクエストヘッダーの `cookie` の値を貼り付けます。cookies.txt（Netscape 形式）も使えます。
 
