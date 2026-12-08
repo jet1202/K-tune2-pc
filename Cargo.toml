@@ -1,6 +1,6 @@
 [package]
 name = "k-tune"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Lightweight unofficial YouTube Music desktop client (Rust + Slint + libmpv)"
 license = "GPL-3.0-only"
@@ -16,6 +16,7 @@ sha1_smol = { version = "1", features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 dirs = "6"
 discord-rich-presence = "1"
+tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.28"

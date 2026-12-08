@@ -216,6 +216,10 @@ export global AppState {
     callback login-browser(string);
     callback login-cookie(string);
     callback cancel-login();
+    // "Log in with the browser" (a browser window is open while web-login).
+    callback login-web();
+    callback cancel-web-login();
+    in-out property <bool> web-login;
     callback switch-account(string);
     callback remove-account(string);
     callback refresh();
@@ -1970,9 +1974,28 @@ component LoginView inherits Rectangle {
                     padding: 24px; spacing: 10px;
                     Text { text: AppState.adding-account ? "アカウントを追加" : "K-tune"; font-size: 28px; font-weight: 800; color: Theme.text; }
                     Text { text: "YouTube Music アカウントでログインします。"; color: Theme.subtext; wrap: word-wrap; }
+                    Button {
+                        text: AppState.web-login ? "ブラウザでログイン中…" : "ブラウザでログイン";
+                        primary: true;
+                        enabled: !AppState.busy;
+                        clicked => { AppState.login-web(); }
+                    }
+                    Text {
+                        text: "ログイン用のブラウザウィンドウ（Chrome / Edge）が開きます。いつも通り Google アカウントでログインすると、自動で K-tune に取り込まれます。普段のブラウザのログイン状態には影響しません。";
+                        color: Theme.subtext; wrap: word-wrap; font-size: 12px;
+                    }
+                    if AppState.web-login: Button {
+                        text: "ブラウザでのログインをやめる";
+                        clicked => { AppState.cancel-web-login(); }
+                    }
+                    if AppState.status != "" && AppState.web-login: Text {
+                        text: AppState.status; color: Theme.accent; wrap: word-wrap; font-size: 12px;
+                    }
+                    Rectangle { height: 8px; }
+                    Text { text: "ほかの方法"; font-weight: 700; color: Theme.subtext; font-size: 12px; }
                     Text { text: "方法1: ブラウザから取り込む"; font-weight: 700; color: Theme.text; }
                     Text {
-                        text: "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります（その場合は方法2）。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。";
+                        text: "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。";
                         color: Theme.subtext; wrap: word-wrap; font-size: 12px;
                     }
                     HorizontalLayout {
@@ -2005,7 +2028,7 @@ component LoginView inherits Rectangle {
                         enabled: !AppState.busy;
                         clicked => { AppState.cancel-login(); }
                     }
-                    if AppState.status != "": Text {
+                    if AppState.status != "" && !AppState.web-login: Text {
                         text: AppState.status; color: Theme.accent; wrap: word-wrap; font-size: 12px;
                     }
                 }

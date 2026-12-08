@@ -12,6 +12,7 @@ mod thumbs;
 #[cfg(windows)]
 mod tray;
 mod update;
+mod weblogin;
 mod worker;
 mod ytm;
 
@@ -1518,6 +1519,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             with(|s| s.history.clear());
         }
         UiMsg::LoginFailed(msg) => {
+            g.set_web_login(false);
             g.set_busy(false);
             g.set_status(msg.into());
         }
@@ -1526,6 +1528,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             let switched = g.get_account_name() != name.as_str();
             g.set_checking(false);
             g.set_busy(false);
+            g.set_web_login(false);
             g.set_status("".into());
             g.set_account_name(name.into());
             g.set_logged_in(true);
@@ -2283,7 +2286,28 @@ fn main() {
     g.on_login_cookie(move |text| send(ApiCmd::LoginCookie(text.to_string())));
     g.on_login_browser(move |b| send(ApiCmd::LoginBrowser(b.to_string())));
     let w = ui.as_weak();
+    g.on_login_web(move || {
+        if weblogin::running() {
+            return;
+        }
+        w.unwrap().global::<AppState>().set_web_login(true);
+        let (api, post) = with(|s| (s.api.clone(), s.post.clone()));
+        post(UiMsg::Busy(true));
+        post(UiMsg::Status("ブラウザを起動しています…".into()));
+        std::thread::spawn(move || {
+            let status = |m: &str| post(UiMsg::Status(m.to_string()));
+            match weblogin::login(&status) {
+                Ok(jar) => {
+                    let _ = api.send(ApiCmd::LoginJar(jar));
+                }
+                Err(msg) => post(UiMsg::LoginFailed(msg)),
+            }
+        });
+    });
+    g.on_cancel_web_login(weblogin::cancel);
+    let w = ui.as_weak();
     g.on_cancel_login(move || {
+        weblogin::cancel();
         let ui = w.unwrap();
         let g = ui.global::<AppState>();
         g.set_adding_account(false);

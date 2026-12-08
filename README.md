@@ -3,7 +3,7 @@
 軽量・省メモリな非公式 YouTube Music デスクトップクライアント（Windows / Linux）。
 **Rust + Slint + libmpv** で構成し、WebView は使いません。
 
-- YouTube Music アカウントでログイン（ブラウザから取り込み / Cookie 貼り付け）、複数アカウントの追加・切り替え（右上にアカウントのアイコンを表示）
+- YouTube Music アカウントでログイン（ブラウザでログイン / ブラウザから取り込み / Cookie 貼り付け）、複数アカウントの追加・切り替え（右上にアカウントのアイコンを表示）
 - 左メニュー：ホーム（おすすめ）／検索／ライブラリ、その下に最近再生したプレイリスト（ピン留めしたものが先頭）。左上の ☰ でアイコンだけの表示に折りたためます
 - プレイリスト：再生・シャッフル再生・ピン留め、︙メニューから「次に再生」「再生キューに追加」「再生キューに追加（シャッフル）」
 - 曲ごとの︙メニュー：次に再生／再生キューに追加／ダウンロード／曲の情報
@@ -60,8 +60,9 @@ cargo run --release
 
 ## ログイン
 
-1. **ブラウザから取り込む**：yt-dlp の `--cookies-from-browser` を使います。Firefox なら確実に動きます。Chrome / Edge は App-Bound Encryption により失敗することがあります。
-2. **Cookie を貼り付け**：ブラウザで music.youtube.com を開き、F12 → ネットワーク → `browse` リクエスト → リクエストヘッダーの `cookie` の値を貼り付けます。cookies.txt（Netscape 形式）も使えます。
+1. **ブラウザでログイン**（おすすめ）：K-tune 専用の使い捨てプロフィールで Chrome / Edge / Brave（Linux は Chrome / Chromium など）を開きます。いつも通り Google アカウントでログインすると、DevTools プロトコルで youtube.com の Cookie だけを取り込み、ブラウザを閉じてプロフィールを削除します。普段のブラウザには影響しません。
+2. **ブラウザから取り込む**：yt-dlp の `--cookies-from-browser` を使います。Firefox なら確実に動きます。Chrome / Edge は App-Bound Encryption により失敗することがあります。
+3. **Cookie を貼り付け**：ブラウザで music.youtube.com を開き、F12 → ネットワーク → `browse` リクエスト → リクエストヘッダーの `cookie` の値を貼り付けます。cookies.txt（Netscape 形式）も使えます。
 
 保存されるのは youtube.com ドメインの Cookie だけです。保存先はアカウントごとに `%APPDATA%\K-tune\accounts\<id>.txt`（Linux は `~/.config/K-tune/accounts/<id>.txt`、権限 600）。
 ログアウト／アカウントの削除でファイルを削除します。**この Cookie ファイルはアカウントへのアクセス権そのものなので、他人に渡さないでください。**
@@ -90,6 +91,7 @@ cargo run --release
 src/main.rs      UI 状態・再生キュー・音声設定（mpv の af / volume-gain）・mpv イベント処理
 src/ytm.rs       InnerTube (WEB_REMIX) クライアント：アカウント・ライブラリ・ホーム・プレイリスト・検索・ラジオ・歌詞・ラウドネス
 src/auth.rs      Cookie の解析/保存、SAPISIDHASH 用の値
+src/weblogin.rs  ブラウザでログイン（使い捨てプロフィール + DevTools で Cookie を取得）
 src/store.rs     アカウント一覧・設定・最近再生/ピン留めの保存
 src/resolver.rs  取得元の優先順位に従って曲 → 直接ストリーム URL（yt-dlp・アドオン。先読み・キャッシュ・URL が有効になるまで待機）
 src/mpv.rs       libmpv を実行時に読み込む最小バインディング（インポートライブラリ不要）

@@ -15,6 +15,8 @@ pub enum ApiCmd {
     Init,
     LoginCookie(String),
     LoginBrowser(String),
+    /// Cookies from the "log in with the browser" flow.
+    LoginJar(crate::auth::CookieJar),
     SwitchAccount(String),
     RemoveAccount(String),
     LoadLibrary,
@@ -322,6 +324,14 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         post(UiMsg::Status("確認中…".into()));
                         let mut jar = CookieJar::parse_any(&text);
                         jar.retain_youtube();
+                        match add_account(jar, &mut accounts, &mut client) {
+                            Ok(()) => load_lists(&client),
+                            Err(msg) => post(UiMsg::LoginFailed(msg)),
+                        }
+                    }
+                    ApiCmd::LoginJar(jar) => {
+                        post(UiMsg::Busy(true));
+                        post(UiMsg::Status("確認中…".into()));
                         match add_account(jar, &mut accounts, &mut client) {
                             Ok(()) => load_lists(&client),
                             Err(msg) => post(UiMsg::LoginFailed(msg)),
