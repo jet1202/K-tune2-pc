@@ -80,15 +80,14 @@ fn activity(p: &Playing) -> Activity<'_> {
     if p.art_url.starts_with("https://") {
         assets = assets.large_image(p.art_url.clone());
     }
-    let large_text = if p.album.is_empty() { p.title.clone() } else { p.album.clone() };
+    // Music videos are often titled "Artist「Song」Official Music Video": show just the song.
+    let title = crate::ytm::song_title(&p.title, &p.artist);
+    let large_text = if p.album.is_empty() { title.clone() } else { p.album.clone() };
     assets = assets.large_text(pad(&large_text));
     let mut a = Activity::new()
         .activity_type(ActivityType::Listening)
-        // "Listening to <song>" instead of the registered app name, in the activity card
-        // and in the status under the user name.
-        .name(pad(&p.title))
-        .status_display_type(StatusDisplayType::Name)
-        .details(pad(&p.title))
+        .status_display_type(StatusDisplayType::Details)
+        .details(pad(&title))
         .state(pad(&if p.paused { tr!("{}（一時停止中）", "{} (paused)", "{} (متوقف مؤقتًا)", "{} (paŭzita)", p.artist) } else { p.artist.clone() }))
         .assets(assets)
         .buttons(vec![
@@ -113,7 +112,7 @@ mod tests {
     fn activity_shows_the_song_and_links() {
         let p = Playing {
             video_id: "abc".into(),
-            title: "アイドル".into(),
+            title: "YOASOBI「アイドル」Official Music Video".into(),
             artist: "YOASOBI".into(),
             album: String::new(),
             art_url: String::new(),
@@ -122,9 +121,10 @@ mod tests {
             end_ms: 2,
         };
         let v = serde_json::to_value(activity(&p)).unwrap();
-        assert_eq!(v["name"], "アイドル");
+        assert!(v.get("name").is_none()); // Discord shows the app name, "K-tune"
         assert_eq!(v["details"], "アイドル");
-        assert_eq!(v["status_display_type"], 0); // Name
+        assert_eq!(v["state"], "YOASOBI");
+        assert_eq!(v["status_display_type"], 2); // Details
         let buttons = v["buttons"].as_array().unwrap();
         assert_eq!(buttons[0]["url"], "https://music.youtube.com/watch?v=abc");
         assert_eq!(buttons[1]["label"], "GitHub");
@@ -137,7 +137,7 @@ mod tests {
     fn live_discord_reply() {
         let p = Playing {
             video_id: "ZRtdQ81jPUQ".into(),
-            title: "アイドル".into(),
+            title: "YOASOBI「アイドル」Official Music Video".into(),
             artist: "YOASOBI".into(),
             album: "アイドル".into(),
             art_url: String::new(),

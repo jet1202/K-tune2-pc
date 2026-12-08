@@ -56,6 +56,128 @@ fn version_marks(s: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Words in a video title that describe the upload rather than the song.
+const UPLOAD_WORDS: &[&str] = &[
+    "official", "music video", "musicvideo", "mv", "pv", "lyric", "lyrics", "video", "audio", "visualizer", "4k", "hd",
+    "歌詞", "公式", "ミュージックビデオ", "ミュージック・ビデオ", "リリックビデオ",
+];
+
+/// Separators between an artist name and a song title ("Artist - Song", "Song / Artist").
+const TITLE_SEPARATORS: &[char] = &['-', '–', '—', '/', '／', '|', '｜', ':', '：', '~', '～'];
+
+/// `word` in `lower` (already lowercase); ASCII words only as whole words.
+fn has_word(lower: &str, word: &str) -> bool {
+    if !word.is_ascii() {
+        return lower.contains(word);
+    }
+    lower.match_indices(word).any(|(i, _)| {
+        let before = lower[..i].chars().next_back();
+        let after = lower[i + word.len()..].chars().next();
+        let w = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        !w(before) && !w(after)
+    })
+}
+
+/// `s` without the case-insensitive prefix `p`.
+fn strip_prefix_ci<'a>(s: &'a str, p: &str) -> Option<&'a str> {
+    let mut chars = s.char_indices();
+    for pc in p.chars() {
+        let (_, sc) = chars.next()?;
+        if !sc.to_lowercase().eq(pc.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(chars.next().map_or("", |(i, _)| &s[i..]))
+}
+
+/// The song title in a video title: "YOASOBI「アイドル」Official Music Video" → "アイドル",
+/// "Artist - Song (Official Video)" → "Song". Plain song titles come back unchanged.
+pub fn song_title(title: &str, artist: &str) -> String {
+    let main_artist = artist.split(['、', ',', '&']).next().unwrap_or(artist).trim();
+    // 1. Bracketed notes about the upload: (Official Video), 【MV】, [Lyric Video] …
+    let mut s = String::new();
+    let mut rest = title;
+    while let Some(i) = rest.find(['(', '（', '[', '［', '【']) {
+        let open = rest[i..].chars().next().unwrap();
+        let close = match open {
+            '(' => ')',
+            '（' => '）',
+            '[' => ']',
+            '［' => '］',
+            _ => '】',
+        };
+        let after = &rest[i + open.len_utf8()..];
+        let Some(j) = after.find(close) else { break };
+        let inner = after[..j].to_lowercase();
+        s.push_str(&rest[..i]);
+        if !UPLOAD_WORDS.iter().any(|w| has_word(&inner, w)) {
+            s.push_str(&rest[i..i + open.len_utf8() + j + close.len_utf8()]);
+        }
+        rest = &after[j + close.len_utf8()..];
+    }
+    s.push_str(rest);
+    // 2. Trailing notes without brackets: "… Official Music Video", "… -MV-".
+    const ENDINGS: &[&str] = &["official music video", "official video", "official audio", "music video", "lyric video", "official mv", "mv", "pv"];
+    loop {
+        // Separators are only dropped when they wrap a note: "Song -MV-" but not "Re:Re:".
+        let bare = s.trim_end_matches(|c: char| c.is_whitespace() || TITLE_SEPARATORS.contains(&c));
+        let trimmed = if ENDINGS.iter().any(|e| bare.to_lowercase().ends_with(e)) { bare.to_string() } else { s.trim_end().to_string() };
+        let lower = trimmed.to_lowercase();
+        let cut = ENDINGS.iter().find_map(|e| {
+            let start = lower.strip_suffix(e).map(str::len)?;
+            let ok = lower[..start].chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric());
+            // Same byte offsets: the endings are ASCII and lowercasing kept the rest's length.
+            (ok && lower.len() == trimmed.len()).then_some(start)
+        });
+        match cut {
+            Some(start) if start > 0 => {
+                s = trimmed[..start].trim_end_matches(|c: char| c.is_whitespace() || TITLE_SEPARATORS.contains(&c)).to_string()
+            }
+            _ => {
+                s = trimmed;
+                break;
+            }
+        }
+    }
+    // 3. "Artist「Song」": the quoted part when the rest names the artist.
+    for (open, close) in [('「', '」'), ('『', '』')] {
+        if let (Some(i), Some(j)) = (s.find(open), s.rfind(close)) {
+            if i < j && !main_artist.is_empty() {
+                let inner = s[i + open.len_utf8()..j].trim();
+                let outside = format!("{}{}", &s[..i], &s[j + close.len_utf8()..]);
+                if !inner.is_empty() && normalize(&outside).contains(&normalize(main_artist)) {
+                    s = inner.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    // 4. "Artist - Song" / "Song / Artist".
+    if !main_artist.is_empty() {
+        if let Some(r) = strip_prefix_ci(&s, main_artist) {
+            let t = r.trim_start();
+            if t.starts_with(TITLE_SEPARATORS) {
+                let t = t.trim_start_matches(|c: char| c.is_whitespace() || TITLE_SEPARATORS.contains(&c));
+                if !t.is_empty() {
+                    s = t.to_string();
+                }
+            }
+        }
+        if let Some(i) = s.rfind(TITLE_SEPARATORS) {
+            let (head, tail) = (s[..i].trim(), s[i..].trim_start_matches(TITLE_SEPARATORS).trim());
+            if !head.is_empty() && normalize(tail) == normalize(main_artist) {
+                s = head.to_string();
+            }
+        }
+    }
+    let s = s.trim();
+    if s.is_empty() {
+        title.trim().to_string()
+    } else {
+        s.to_string()
+    }
+}
+
 /// "3:05" / "1:02:03" → seconds (0 when unknown).
 fn parse_duration(s: &str) -> f64 {
     let mut total = 0.0;
@@ -882,6 +1004,28 @@ mod tests {
         assert_eq!(parse_duration("4:04"), 244.0);
         assert_eq!(parse_duration("1:02:03"), 3723.0);
         assert_eq!(parse_duration(""), 0.0);
+    }
+
+    #[test]
+    fn song_title_from_video_titles() {
+        let t = |title: &str, artist: &str| song_title(title, artist);
+        assert_eq!(t("YOASOBI「アイドル」Official Music Video", "YOASOBI"), "アイドル");
+        assert_eq!(t("Mrs. GREEN APPLE「ライラック」Official Music Video", "Mrs. GREEN APPLE"), "ライラック");
+        assert_eq!(t("米津玄師 MV「Lemon」", "米津玄師"), "Lemon");
+        assert_eq!(t("Vaundy - 怪獣の花唄 (Official Video)", "Vaundy"), "怪獣の花唄");
+        assert_eq!(t("【MV】ハルカ", "YOASOBI"), "ハルカ");
+        assert_eq!(t("KICK BACK / 米津玄師", "米津玄師"), "KICK BACK");
+        assert_eq!(t("Bling-Bang-Bang-Born -MV-", "Creepy Nuts"), "Bling-Bang-Bang-Born");
+        assert_eq!(t("夜に駆ける [Lyric Video]", "YOASOBI"), "夜に駆ける");
+        assert_eq!(t("Shape of You (Official Music Video)", "Ed Sheeran"), "Shape of You");
+        // Song titles stay as they are.
+        assert_eq!(t("アイドル", "YOASOBI"), "アイドル");
+        assert_eq!(t("ハルカ (Acoustic Instrumental)", "YOASOBI"), "ハルカ (Acoustic Instrumental)");
+        assert_eq!(t("Stay (feat. Justin Bieber)", "The Kid LAROI"), "Stay (feat. Justin Bieber)");
+        assert_eq!(t("Re:Re:", "ASIAN KUNG-FU GENERATION"), "Re:Re:");
+        assert_eq!(t("映画『すずめの戸締まり』主題歌", "RADWIMPS"), "映画『すずめの戸締まり』主題歌");
+        assert_eq!(t("Lemonade", "Lemon"), "Lemonade");
+        assert_eq!(t("MV", "Someone"), "MV");
     }
 
     #[test]
