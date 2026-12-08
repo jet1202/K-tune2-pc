@@ -76,16 +76,16 @@ impl Tray {
 
     /// Sets the menu texts in the current language.
     pub fn retranslate(&self) {
-        self.show.set_text(tr!("K-tune を表示", "Show K-tune"));
-        self.next.set_text(tr!("次の曲", "Next"));
-        self.prev.set_text(tr!("前の曲", "Previous"));
-        self.pip.set_text(tr!("ミニプレイヤー", "Mini player"));
-        self.quit.set_text(tr!("終了", "Quit"));
+        self.show.set_text(tr!("K-tune を表示", "Show K-tune", "إظهار K-tune", "Montri K-tune"));
+        self.next.set_text(tr!("次の曲", "Next", "التالي", "Sekva"));
+        self.prev.set_text(tr!("前の曲", "Previous", "السابق", "Antaŭa"));
+        self.pip.set_text(tr!("ミニプレイヤー", "Mini player", "المشغّل المصغّر", "Miniludilo"));
+        self.quit.set_text(tr!("終了", "Quit", "إنهاء", "Eliri"));
         self.set_pause_text();
     }
 
     fn set_pause_text(&self) {
-        self.pause.set_text(if self.playing.get() { tr!("一時停止", "Pause") } else { tr!("再生", "Play") });
+        self.pause.set_text(if self.playing.get() { tr!("一時停止", "Pause", "إيقاف مؤقت", "Paŭzi") } else { tr!("再生", "Play", "تشغيل", "Ludi") });
     }
 
     pub fn set_playing(&self, title: Option<&str>, paused: bool) {

@@ -150,9 +150,9 @@ fn run_job(shared: &Shared, job: Job, tag: &str) {
 
 pub fn source_name(id: &str) -> String {
     match id {
-        "ytm" => tr!("YouTube Music の公式音源", "Official YouTube Music audio").into(),
-        "mv" => tr!("YouTube の MV の音声", "Audio of the YouTube music video").into(),
-        a => addons::list().into_iter().find(|x| x.id == a).map(|x| tr!("アドオン: {}", "Add-on: {}", x.name)).unwrap_or_else(|| a.to_string()),
+        "ytm" => tr!("YouTube Music の公式音源", "Official YouTube Music audio", "الصوت الرسمي من YouTube Music", "Oficiala sono de YouTube Music").into(),
+        "mv" => tr!("YouTube の MV の音声", "Audio of the YouTube music video", "صوت الفيديو الموسيقي على YouTube", "Sono de la muzikvideo en YouTube").into(),
+        a => addons::list().into_iter().find(|x| x.id == a).map(|x| tr!("アドオン: {}", "Add-on: {}", "إضافة: {}", "Aldonaĵo: {}", x.name)).unwrap_or_else(|| a.to_string()),
     }
 }
 
@@ -172,11 +172,11 @@ fn resolve_song(song: &SongRef, quality: u8, tag: &str, ids: &[String], addons: 
                 };
                 match target {
                     Some(vid) => resolve(&vid, quality, tag).map(|mut s| {
-                        s.source = if vid == song.video_id { source_name(id) } else { tr!("{}（{vid}）", "{} ({vid})", source_name(id)) };
+                        s.source = if vid == song.video_id { source_name(id) } else { tr!("{}（{vid}）", "{} ({vid})", "{} ({vid})", "{} ({vid})", source_name(id)) };
                         s
                     }),
-                    None if want_audio => Err(tr!("公式音源が見つかりませんでした", "No official audio found").into()),
-                    None => Err(tr!("MV が見つかりませんでした", "No music video found").into()),
+                    None if want_audio => Err(tr!("公式音源が見つかりませんでした", "No official audio found", "لم يُعثر على الصوت الرسمي", "Neniu oficiala sono trovita").into()),
+                    None => Err(tr!("MV が見つかりませんでした", "No music video found", "لم يُعثر على فيديو موسيقي", "Neniu muzikvideo trovita").into()),
                 }
             }
             a => match addons.iter().find(|x| x.id == a) {
@@ -189,7 +189,7 @@ fn resolve_song(song: &SongRef, quality: u8, tag: &str, ids: &[String], addons: 
                         duration: song.duration,
                         quality,
                     };
-                    addons::resolve(addon, &req).map(|(url, ua)| Stream { url, user_agent: ua, source: tr!("アドオン: {}", "Add-on: {}", addon.name) })
+                    addons::resolve(addon, &req).map(|(url, ua)| Stream { url, user_agent: ua, source: tr!("アドオン: {}", "Add-on: {}", "إضافة: {}", "Aldonaĵo: {}", addon.name) })
                 }
                 None => continue, // uninstalled meanwhile
             },
@@ -200,7 +200,7 @@ fn resolve_song(song: &SongRef, quality: u8, tag: &str, ids: &[String], addons: 
         }
     }
     if errors.is_empty() {
-        Err(tr!("曲の取得元がすべてオフになっています（設定 → 曲の取得元）", "All song sources are turned off (Settings → Song sources)").into())
+        Err(tr!("曲の取得元がすべてオフになっています（設定 → 曲の取得元）", "All song sources are turned off (Settings → Song sources)", "جميع مصادر الأغاني معطّلة (الإعدادات ← مصادر الأغاني)", "Ĉiuj kantfontoj estas malŝaltitaj (Agordoj → Kantfontoj)").into())
     } else {
         Err(errors.join(" / "))
     }
@@ -220,7 +220,7 @@ fn run_ytdlp(video_id: &str, quality: u8, cookies: Option<&std::path::Path>, lea
     }
     cmd.arg(format!("https://music.youtube.com/watch?v={video_id}"));
     hide_console(&mut cmd);
-    let out = cmd.output().map_err(|e| tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}"))?;
+    let out = cmd.output().map_err(|e| tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}", "تعذّر تشغيل yt-dlp: {e}", "Ne eblas lanĉi yt-dlp: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty());
     match lines.next() {
@@ -235,7 +235,7 @@ fn run_ytdlp(video_id: &str, quality: u8, cookies: Option<&std::path::Path>, lea
         }
         _ => {
             let err = String::from_utf8_lossy(&out.stderr);
-            let line = err.lines().rev().find(|l| l.contains("ERROR")).map(|l| l.trim().to_string()).unwrap_or_else(|| tr!("不明なエラー", "Unknown error"));
+            let line = err.lines().rev().find(|l| l.contains("ERROR")).map(|l| l.trim().to_string()).unwrap_or_else(|| tr!("不明なエラー", "Unknown error", "خطأ غير معروف", "Nekonata eraro"));
             Err(line)
         }
     }
@@ -269,7 +269,9 @@ fn wait_until_usable(url: &str, ua: Option<&str>, available_at: Option<f64>) {
 
 /// Errors that another attempt (other options / without cookies) cannot fix.
 fn is_final(e: &str) -> bool {
-    e.contains("yt-dlp を起動できません") || e.contains("Cannot start yt-dlp") || e.contains("Video unavailable") || e.contains("Private video")
+    // The prefix of both "cannot start yt-dlp" messages, in the current language.
+    let cannot_start = tr!("yt-dlp を起動できません", "Cannot start yt-dlp", "تعذّر تشغيل yt-dlp", "Ne eblas lanĉi yt-dlp");
+    e.contains(&cannot_start) || e.contains("Video unavailable") || e.contains("Private video")
 }
 
 fn resolve(video_id: &str, quality: u8, tag: &str) -> Result<Stream, String> {

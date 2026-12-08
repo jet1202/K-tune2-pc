@@ -86,9 +86,9 @@ fn activity(p: &Playing) -> Activity<'_> {
         .activity_type(ActivityType::Listening)
         .status_display_type(StatusDisplayType::Details)
         .details(pad(&p.title))
-        .state(pad(&if p.paused { tr!("{}（一時停止中）", "{} (paused)", p.artist) } else { p.artist.clone() }))
+        .state(pad(&if p.paused { tr!("{}（一時停止中）", "{} (paused)", "{} (متوقف مؤقتًا)", "{} (paŭzita)", p.artist) } else { p.artist.clone() }))
         .assets(assets)
-        .buttons(vec![Button::new(tr!("YouTube Music で聴く", "Listen on YouTube Music"), url)]);
+        .buttons(vec![Button::new(tr!("YouTube Music で聴く", "Listen on YouTube Music", "استمع على YouTube Music", "Aŭskulti en YouTube Music"), url)]);
     if !p.paused {
         let mut ts = Timestamps::new().start(p.start_ms);
         if p.end_ms > p.start_ms {

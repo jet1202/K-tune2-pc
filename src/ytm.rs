@@ -197,7 +197,7 @@ enum Cont {
 impl Client {
     pub fn new(jar: &CookieJar) -> Result<Self, String> {
         let sapisid = jar.sapisid().ok_or(
-            tr!("Cookie に SAPISID（__Secure-3PAPISID）がありません。music.youtube.com にログインした状態のブラウザから取得してください。", "The cookie has no SAPISID (__Secure-3PAPISID). Copy it from a browser that is logged in to music.youtube.com."),
+            tr!("Cookie に SAPISID（__Secure-3PAPISID）がありません。music.youtube.com にログインした状態のブラウザから取得してください。", "The cookie has no SAPISID (__Secure-3PAPISID). Copy it from a browser that is logged in to music.youtube.com.", "لا يحتوي ملف تعريف الارتباط على SAPISID (__Secure-3PAPISID). انسخه من متصفح مسجَّل الدخول إلى music.youtube.com.", "La kuketo ne havas SAPISID (__Secure-3PAPISID). Kopiu ĝin el retumilo ensalutinta al music.youtube.com."),
         )?;
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
@@ -233,15 +233,15 @@ impl Client {
         }
         let res = req.send_json(body);
         match res {
-            Ok(r) => r.into_json::<Value>().map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}")),
+            Ok(r) => r.into_json::<Value>().map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}", "تعذّر تحليل الاستجابة: {e}", "Ne eblas analizi la respondon: {e}")),
             Err(ureq::Error::Status(401 | 403, _)) => {
-                Err(tr!("認証に失敗しました。Cookie が無効か期限切れです。再ログインしてください。", "Authentication failed. The cookie is invalid or expired; please log in again.").into())
+                Err(tr!("認証に失敗しました。Cookie が無効か期限切れです。再ログインしてください。", "Authentication failed. The cookie is invalid or expired; please log in again.", "فشلت المصادقة. ملف تعريف الارتباط غير صالح أو منتهي الصلاحية؛ يُرجى تسجيل الدخول مجددًا.", "Aŭtentigo malsukcesis. La kuketo estas nevalida aŭ eksvalidiĝis; bonvolu ensaluti denove.").into())
             }
             Err(ureq::Error::Status(code, r)) => {
                 let body: String = r.into_string().unwrap_or_default().chars().take(160).collect();
                 Err(format!("HTTP {code}: {body}"))
             }
-            Err(e) => Err(tr!("通信エラー: {e}", "Network error: {e}")),
+            Err(e) => Err(tr!("通信エラー: {e}", "Network error: {e}", "خطأ في الشبكة: {e}", "Reta eraro: {e}")),
         }
     }
 
@@ -249,7 +249,7 @@ impl Client {
     pub fn account_info(&self) -> Result<(String, String), String> {
         let v = self.post("account/account_menu", json!({}), "")?;
         let hdr = find_key(&v, "activeAccountHeaderRenderer")
-            .ok_or(tr!("ログインできませんでした（Cookie が無効か期限切れです）。", "Could not log in (the cookie is invalid or expired)."))?;
+            .ok_or(tr!("ログインできませんでした（Cookie が無効か期限切れです）。", "Could not log in (the cookie is invalid or expired).", "تعذّر تسجيل الدخول (ملف تعريف الارتباط غير صالح أو منتهي الصلاحية).", "Ne eblis ensaluti (la kuketo estas nevalida aŭ eksvalidiĝis)."))?;
         let name = runs_text(&hdr["accountName"]);
         let photo = hdr["accountPhoto"]["thumbnails"]
             .as_array()
@@ -287,8 +287,8 @@ impl Client {
                 0,
                 Playlist {
                     browse_id: "VLLM".into(),
-                    title: tr!("高く評価した曲", "Liked songs").into(),
-                    subtitle: tr!("自動プレイリスト", "Auto playlist").into(),
+                    title: tr!("高く評価した曲", "Liked songs", "الأغاني التي أعجبتني", "Ŝatataj kantoj").into(),
+                    subtitle: tr!("自動プレイリスト", "Auto playlist", "قائمة تشغيل تلقائية", "Aŭtomata ludlisto").into(),
                     thumbs: vec![],
                 },
             );
@@ -344,7 +344,7 @@ impl Client {
             body["videoIds"] = json!(video_ids);
         }
         let v = self.post("playlist/create", body, "")?;
-        v["playlistId"].as_str().map(str::to_string).ok_or_else(|| tr!("プレイリストを作成できませんでした", "Could not create the playlist"))
+        v["playlistId"].as_str().map(str::to_string).ok_or_else(|| tr!("プレイリストを作成できませんでした", "Could not create the playlist", "تعذّر إنشاء قائمة التشغيل", "Ne eblis krei la ludliston"))
     }
 
     pub fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
@@ -374,7 +374,7 @@ impl Client {
         let v = self.post("browse/edit_playlist", json!({ "playlistId": plain_playlist_id(playlist_id), "actions": actions }), "")?;
         match v["status"].as_str() {
             Some(s) if s.contains("SUCCEEDED") => Ok(()),
-            _ => Err(tr!("YouTube Music に反映できませんでした", "YouTube Music did not accept the change")),
+            _ => Err(tr!("YouTube Music に反映できませんでした", "YouTube Music did not accept the change", "لم يقبل YouTube Music التغيير", "YouTube Music ne akceptis la ŝanĝon")),
         }
     }
 
@@ -512,9 +512,9 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
             .set("Origin", WWW)
             .set("Referer", &format!("{WWW}/watch?v={video_id}"))
             .send_json(body)
-            .map_err(|e| tr!("通信エラー: {e}", "Network error: {e}"))?
+            .map_err(|e| tr!("通信エラー: {e}", "Network error: {e}", "خطأ في الشبكة: {e}", "Reta eraro: {e}"))?
             .into_json::<Value>()
-            .map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}"))
+            .map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}", "تعذّر تحليل الاستجابة: {e}", "Ne eblas analizi la respondon: {e}"))
     };
     let token_in = |items: &Value| -> Option<String> {
         items.as_array()?.iter().rev().find_map(|i| {
@@ -530,7 +530,7 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
         .as_array()
         .and_then(|a| a.iter().find(|c| c["itemSectionRenderer"]["sectionIdentifier"] == "comment-item-section"));
     let Some(mut token) = section.and_then(|s| token_in(&s["itemSectionRenderer"]["contents"])) else {
-        return Err(tr!("この動画のコメントはオフになっているか、取得できません", "Comments are turned off for this video or cannot be loaded").into());
+        return Err(tr!("この動画のコメントはオフになっているか、取得できません", "Comments are turned off for this video or cannot be loaded", "التعليقات معطّلة لهذا الفيديو أو لا يمكن تحميلها", "Komentoj estas malŝaltitaj por ĉi tiu video aŭ ne ŝargeblaj").into());
     };
 
     let mut out = Vec::new();
@@ -562,7 +562,7 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
         }
     }
     if out.is_empty() {
-        return Err(tr!("コメントが見つかりませんでした", "No comments found").into());
+        return Err(tr!("コメントが見つかりませんでした", "No comments found", "لم يُعثر على تعليقات", "Neniuj komentoj trovitaj").into());
     }
     Ok(out)
 }
@@ -789,7 +789,7 @@ fn parse_panel_item(n: &Value) -> Option<Track> {
     // Songs: "Artist • Album • 2020"; videos: "Artist • 1.4億回視聴 • …".
     let album = parts
         .get(1)
-        .filter(|p| !p.contains("視聴") && !p.contains("views") && !p.contains("高評価") && !p.contains("likes"))
+        .filter(|p| !["視聴", "views", "高評価", "likes", "مشاهدة", "إعجاب"].iter().any(|w| p.contains(w)))
         .map(|s| s.to_string())
         .unwrap_or_default();
     Some(Track {

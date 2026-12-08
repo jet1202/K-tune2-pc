@@ -57,7 +57,7 @@ pub struct Settings {
     pub prefer_synced: bool,
     /// 0 = follow the system, 1 = dark, 2 = light.
     pub theme: i32,
-    /// 0 = follow the system, 1 = Japanese, 2 = English.
+    /// 0 = follow the system, 1 = Japanese, 2 = English, 3 = Arabic, 4 = Esperanto.
     pub language: i32,
     /// Accent colour, "#rrggbb".
     pub accent: String,

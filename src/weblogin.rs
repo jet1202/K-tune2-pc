@@ -118,7 +118,7 @@ impl Browser {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let child = cmd.spawn().map_err(|e| tr!("ブラウザを起動できません: {e}", "Cannot start the browser: {e}"))?;
+        let child = cmd.spawn().map_err(|e| tr!("ブラウザを起動できません: {e}", "Cannot start the browser: {e}", "تعذّر تشغيل المتصفح: {e}", "Ne eblas lanĉi la retumilon: {e}"))?;
         Ok(Browser { child, ws: None, next_id: 0 })
     }
 
@@ -173,14 +173,14 @@ impl Browser {
                 }
             }
             if self.exited() || t.elapsed() > Duration::from_secs(30) {
-                return Err(tr!("ブラウザと接続できませんでした。", "Could not connect to the browser.").into());
+                return Err(tr!("ブラウザと接続できませんでした。", "Could not connect to the browser.", "تعذّر الاتصال بالمتصفح.", "Ne eblis konektiĝi al la retumilo.").into());
             }
             std::thread::sleep(Duration::from_millis(200));
         };
-        let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}"))?;
+        let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}", "تعذّر الاتصال بالمتصفح: {e}", "Ne eblis konektiĝi al la retumilo: {e}"))?;
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
         let url = format!("ws://127.0.0.1:{port}{path}");
-        let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}"))?;
+        let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}", "تعذّر الاتصال بالمتصفح: {e}", "Ne eblis konektiĝi al la retumilo: {e}"))?;
         self.ws = Some(ws);
         Ok(())
     }
@@ -297,7 +297,7 @@ fn to_jar(cookies: &Value) -> CookieJar {
 /// `status` receives progress messages for the login screen.
 pub fn login(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err(tr!("ブラウザでのログインはすでに進行中です。", "A browser login is already in progress.").into());
+        return Err(tr!("ブラウザでのログインはすでに進行中です。", "A browser login is already in progress.", "تسجيل الدخول عبر المتصفح جارٍ بالفعل.", "Retumila ensaluto jam okazas.").into());
     }
     CANCEL.store(false, Ordering::SeqCst);
     let r = run(status, SIGN_IN);
@@ -307,7 +307,7 @@ pub fn login(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
 
 fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
     let exe = find_browser().ok_or(
-        tr!("Chrome / Edge / Brave が見つかりませんでした。下の「ほかの方法」でログインしてください。", "Chrome / Edge / Brave was not found. Please use one of the \"Other ways\" below."),
+        tr!("Chrome / Edge / Brave が見つかりませんでした。下の「ほかの方法」でログインしてください。", "Chrome / Edge / Brave was not found. Please use one of the \"Other ways\" below.", "لم يُعثر على Chrome / Edge / Brave. يُرجى استخدام إحدى «طرق أخرى» أدناه.", "Chrome / Edge / Brave ne troviĝis. Bonvolu uzi unu el la „Aliaj manieroj“ sube."),
     )?;
     let profile = Profile(profile_dir());
     remove_profile(&profile.0);
@@ -315,7 +315,7 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
 
     // 1. A plain browser window for the user to sign in.
     let mut b = Browser::launch(&exe, &profile.0, &["--new-window", start_url])?;
-    status(&tr!("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。", "Log in with your Google account in the browser that opened. The login is picked up automatically once YouTube Music appears (if it is not, close the browser after logging in)."));
+    status(&tr!("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。", "Log in with your Google account in the browser that opened. The login is picked up automatically once YouTube Music appears (if it is not, close the browser after logging in).", "سجّل الدخول بحساب Google في المتصفح الذي فُتح. يُلتقط تسجيل الدخول تلقائيًا عند ظهور YouTube Music (وإن لم يحدث ذلك، أغلق المتصفح بعد تسجيل الدخول).", "Ensalutu per via Google-konto en la malfermita retumilo. La ensaluto estas prenata aŭtomate, kiam YouTube Music aperas (se ne, fermu la retumilon post la ensaluto)."));
     let t = Instant::now();
     #[cfg(windows)]
     let mut no_window_since: Option<Instant> = None;
@@ -332,15 +332,15 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
             // The browser restarted as a process we do not know: wait for the user to close it.
             if !relaunched {
                 relaunched = true;
-                status(&tr!("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。", "Log in with your Google account in the browser that opened, and close the browser once YouTube Music appears. The login is picked up when it closes."));
+                status(&tr!("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。", "Log in with your Google account in the browser that opened, and close the browser once YouTube Music appears. The login is picked up when it closes.", "سجّل الدخول بحساب Google في المتصفح الذي فُتح، ثم أغلق المتصفح عند ظهور YouTube Music. يُلتقط تسجيل الدخول عند إغلاقه.", "Ensalutu per via Google-konto en la malfermita retumilo kaj fermu la retumilon, kiam YouTube Music aperas. La ensaluto estas prenata, kiam ĝi fermiĝas."));
             }
             if t.elapsed() > GIVE_UP {
-                return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.").into());
+                return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.", "انتهت مهلة تسجيل الدخول.", "La tempo por la ensaluto elĉerpiĝis.").into());
             }
             continue;
         }
         if t.elapsed() > GIVE_UP {
-            return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.").into());
+            return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.", "انتهت مهلة تسجيل الدخول.", "La tempo por la ensaluto elĉerpiĝis.").into());
         }
         #[cfg(windows)]
         {
@@ -364,13 +364,13 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
             }
         }
     }
-    status(&tr!("ログイン情報を取り込み中…", "Importing the login…"));
+    status(&tr!("ログイン情報を取り込み中…", "Importing the login…", "جارٍ استيراد بيانات تسجيل الدخول…", "Importante la ensaluton…"));
     b.close();
     drop(b);
     let t = Instant::now();
     while profile_in_use(&profile.0) {
         if t.elapsed() > Duration::from_secs(20) {
-            return Err(tr!("ログイン用のブラウザが閉じられませんでした。ブラウザを閉じてから、もう一度試してください。", "The login browser could not be closed. Close it and try again.").into());
+            return Err(tr!("ログイン用のブラウザが閉じられませんでした。ブラウザを閉じてから、もう一度試してください。", "The login browser could not be closed. Close it and try again.", "تعذّر إغلاق متصفح تسجيل الدخول. أغلقه ثم حاول مجددًا.", "Ne eblis fermi la ensalutan retumilon. Fermu ĝin kaj reprovu.").into());
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -382,13 +382,13 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
         &["--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "about:blank"],
     )?;
     b.connect(&profile.0)?;
-    let cookies = b.call("Storage.getCookies").map_err(|e| tr!("ログイン情報を読み取れませんでした: {e}", "Could not read the login: {e}"))?;
+    let cookies = b.call("Storage.getCookies").map_err(|e| tr!("ログイン情報を読み取れませんでした: {e}", "Could not read the login: {e}", "تعذّرت قراءة بيانات تسجيل الدخول: {e}", "Ne eblis legi la ensaluton: {e}"))?;
     b.close();
     let jar = to_jar(&cookies["cookies"]);
     #[cfg(test)]
     println!("youtube cookies read: {:?}", jar.cookies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
     if jar.sapisid().is_none() {
-        return Err(tr!("ログイン情報が見つかりませんでした。ブラウザで YouTube Music の画面が表示されるまでログインを進めてください。", "No login found. Continue the login in the browser until YouTube Music appears.").into());
+        return Err(tr!("ログイン情報が見つかりませんでした。ブラウザで YouTube Music の画面が表示されるまでログインを進めてください。", "No login found. Continue the login in the browser until YouTube Music appears.", "لم يُعثر على بيانات تسجيل الدخول. تابع تسجيل الدخول في المتصفح حتى يظهر YouTube Music.", "Neniu ensaluto trovita. Daŭrigu la ensaluton en la retumilo, ĝis YouTube Music aperas.").into());
     }
     Ok(jar)
 }

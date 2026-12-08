@@ -38,10 +38,10 @@ pub fn source_name(id: &str) -> &'static str {
 
 pub fn source_desc(id: &str) -> String {
     match id {
-        "lrclib" => tr!("オープンな歌詞データベース。同期歌詞が多い", "Open lyrics database, many synced lyrics"),
-        "ytm" => tr!("YouTube Music の歌詞（同期なし）", "Lyrics from YouTube Music (not synced)"),
-        "lrc.red" | "lrcred" => tr!("同期歌詞の検索サービス", "Synced lyrics search service"),
-        "kugou" => tr!("中国の音楽サービス。同期歌詞あり", "Chinese music service, with synced lyrics"),
+        "lrclib" => tr!("オープンな歌詞データベース。同期歌詞が多い", "Open lyrics database, many synced lyrics", "قاعدة بيانات مفتوحة للكلمات، فيها كثير من الكلمات المتزامنة", "Malfermita kantoteksta datumbazo, kun multaj sinkronigitaj tekstoj"),
+        "ytm" => tr!("YouTube Music の歌詞（同期なし）", "Lyrics from YouTube Music (not synced)", "كلمات من YouTube Music (غير متزامنة)", "Kantotekstoj el YouTube Music (nesinkronigitaj)"),
+        "lrc.red" | "lrcred" => tr!("同期歌詞の検索サービス", "Synced lyrics search service", "خدمة بحث عن الكلمات المتزامنة", "Serĉservo por sinkronigitaj kantotekstoj"),
+        "kugou" => tr!("中国の音楽サービス。同期歌詞あり", "Chinese music service, with synced lyrics", "خدمة موسيقى صينية، مع كلمات متزامنة", "Ĉina muzikservo, kun sinkronigitaj kantotekstoj"),
         _ => String::new(),
     }
 }
@@ -83,7 +83,7 @@ fn from_provider(agent: &ureq::Agent, id: &str, song: &SongRef) -> Option<Lyrics
     }
     let synced = lines.iter().any(|l| l.time >= 0.0);
     let name = source_name(id);
-    Some(Lyrics { lines, synced, source: if synced { tr!("{name}（同期）", "{name} (synced)") } else { name.to_string() } })
+    Some(Lyrics { lines, synced, source: if synced { tr!("{name}（同期）", "{name} (synced)", "{name} (متزامنة)", "{name} (sinkronigita)") } else { name.to_string() } })
 }
 
 /// Lyrics in `ids` order. Without `prefer_synced` the first provider that has any lyrics

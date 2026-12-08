@@ -129,14 +129,14 @@ fn load_library() -> Result<Library, String> {
             Err(e) => last = format!("{}: {e}", path.display()),
         }
     }
-    Err(tr!("libmpv が見つかりません。{last}", "libmpv was not found. {last}"))
+    Err(tr!("libmpv が見つかりません。{last}", "libmpv was not found. {last}", "لم يُعثر على libmpv. {last}", "libmpv ne troviĝis. {last}"))
 }
 
 macro_rules! sym {
     ($lib:expr, $name:literal) => {
         *$lib
             .get(concat!($name, "\0").as_bytes())
-            .map_err(|e| tr!("libmpv: {} が見つかりません: {e}", "libmpv: {} not found: {e}", $name))?
+            .map_err(|e| tr!("libmpv: {} が見つかりません: {e}", "libmpv: {} not found: {e}", "libmpv: لم يُعثر على {}: {e}", "libmpv: {} ne troviĝis: {e}", $name))?
     };
 }
 
@@ -163,7 +163,7 @@ impl Mpv {
         };
         let h = unsafe { (api.create)() };
         if h.is_null() {
-            return Err(tr!("mpv_create に失敗しました", "mpv_create failed").into());
+            return Err(tr!("mpv_create に失敗しました", "mpv_create failed", "فشل mpv_create", "mpv_create malsukcesis").into());
         }
         Ok(Mpv { api, h })
     }

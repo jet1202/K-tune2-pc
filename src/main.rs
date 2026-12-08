@@ -456,9 +456,9 @@ fn push_sources(ui: &AppWindow) {
             id: p.id.clone().into(),
             name: resolver::source_name(&p.id).into(),
             desc: match p.id.as_str() {
-                "ytm" => tr!("YouTube Music の曲の音源（MV しかない曲は対応する曲を検索）", "Audio of the YouTube Music song (for music videos, the matching song is searched)"),
-                "mv" => tr!("YouTube の公式 MV などの動画の音声（曲の場合は MV を検索）", "Audio of the official music video etc. on YouTube (for songs, the music video is searched)"),
-                _ => tr!("インストールしたアドオン", "Installed add-on"),
+                "ytm" => tr!("YouTube Music の曲の音源（MV しかない曲は対応する曲を検索）", "Audio of the YouTube Music song (for music videos, the matching song is searched)", "صوت الأغنية من YouTube Music (للفيديوهات الموسيقية يُبحث عن الأغنية المطابقة)", "Sono de la kanto en YouTube Music (por muzikvideoj oni serĉas la respondan kanton)"),
+                "mv" => tr!("YouTube の公式 MV などの動画の音声（曲の場合は MV を検索）", "Audio of the official music video etc. on YouTube (for songs, the music video is searched)", "صوت الفيديو الموسيقي الرسمي وغيره على YouTube (للأغاني يُبحث عن الفيديو الموسيقي)", "Sono de la oficiala muzikvideo ktp. en YouTube (por kantoj oni serĉas la muzikvideon)"),
+                _ => tr!("インストールしたアドオン", "Installed add-on", "إضافة مثبّتة", "Instalita aldonaĵo"),
             }
             .into(),
             enabled: p.enabled,
@@ -517,7 +517,7 @@ fn group_digits(n: u64) -> String {
 }
 
 fn on_off(b: bool) -> String {
-    if b { tr!("オン", "On") } else { tr!("オフ", "Off") }
+    if b { tr!("オン", "On", "مفعّل", "Ŝaltita") } else { tr!("オフ", "Off", "معطّل", "Malŝaltita") }
 }
 
 /// Builds the "details" panel of the now playing view.
@@ -531,49 +531,49 @@ fn refresh_details(ui: &AppWindow) {
         let st = s.saved.settings.clone();
         let prop = |name: &str| s.mpv.as_ref().and_then(|m| m.get_property_string(name)).filter(|x| !x.is_empty());
 
-        v.push(detail_header(tr!("曲", "Song")));
-        v.push(detail(tr!("タイトル", "Title"), t.title.clone()));
-        v.push(detail(tr!("アーティスト", "Artist"), t.artist.clone()));
+        v.push(detail_header(tr!("曲", "Song", "الأغنية", "Kanto")));
+        v.push(detail(tr!("タイトル", "Title", "العنوان", "Titolo"), t.title.clone()));
+        v.push(detail(tr!("アーティスト", "Artist", "الفنان", "Artisto"), t.artist.clone()));
         if !t.album.is_empty() {
-            v.push(detail(tr!("アルバム", "Album"), t.album.clone()));
+            v.push(detail(tr!("アルバム", "Album", "الألبوم", "Albumo"), t.album.clone()));
         }
         if !t.duration.is_empty() {
-            v.push(detail(tr!("長さ", "Length"), t.duration.clone()));
+            v.push(detail(tr!("長さ", "Length", "المدة", "Daŭro"), t.duration.clone()));
         }
         v.push(detail(
-            tr!("再生回数", "Plays"),
+            tr!("再生回数", "Plays", "مرات التشغيل", "Ludoj"),
             match s.views.get(&t.video_id) {
-                Some(Some(n)) => tr!("{} 回", "{}", group_digits(*n)),
-                Some(None) => tr!("取得できませんでした", "Not available"),
+                Some(Some(n)) => tr!("{} 回", "{}", "{}", "{}", group_digits(*n)),
+                Some(None) => tr!("取得できませんでした", "Not available", "غير متاح", "Ne disponebla"),
                 None => {
                     if s.views_req.insert(t.video_id.clone()) {
                         let _ = s.api.send(ApiCmd::Views(t.video_id.clone()));
                     }
-                    tr!("取得中…", "Loading…")
+                    tr!("取得中…", "Loading…", "جارٍ التحميل…", "Ŝargante…")
                 }
             },
         ));
         v.push(detail("URL", format!("https://music.youtube.com/watch?v={}", t.video_id)));
         if let Some(n) = s.now {
-            v.push(detail(tr!("キュー", "Queue"), tr!("{} / {} 曲目", "{} of {}", n + 1, s.queue.len())));
+            v.push(detail(tr!("キュー", "Queue", "قائمة الانتظار", "Vico"), tr!("{} / {} 曲目", "{} of {}", "{} من {}", "{} el {}", n + 1, s.queue.len())));
         }
 
-        v.push(detail_header(tr!("歌詞", "Lyrics")));
+        v.push(detail_header(tr!("歌詞", "Lyrics", "الكلمات", "Kantoteksto")));
         let lyrics = match s.lyrics.get(&t.video_id) {
             Some(Some(l)) => l.source.clone(),
-            Some(None) => tr!("見つかりませんでした", "Not found").into(),
-            None if lyrics_loading => tr!("取得中…", "Loading…").into(),
-            None => tr!("未取得（歌詞タブを開くと取得します）", "Not loaded yet (loaded when the Lyrics tab is opened)").into(),
+            Some(None) => tr!("見つかりませんでした", "Not found", "لم يُعثر عليها", "Ne trovita").into(),
+            None if lyrics_loading => tr!("取得中…", "Loading…", "جارٍ التحميل…", "Ŝargante…").into(),
+            None => tr!("未取得（歌詞タブを開くと取得します）", "Not loaded yet (loaded when the Lyrics tab is opened)", "لم تُحمَّل بعد (تُحمَّل عند فتح تبويب الكلمات)", "Ankoraŭ ne ŝargita (ŝargiĝas, kiam la langeto Kantoteksto malfermiĝas)").into(),
         };
-        v.push(detail(tr!("提供元", "Source"), lyrics));
+        v.push(detail(tr!("提供元", "Source", "المصدر", "Fonto"), lyrics));
         if let Some(Some(l)) = s.lyrics.get(&t.video_id) {
-            v.push(detail(tr!("種類", "Kind"), if l.synced { tr!("同期歌詞（{} 行）", "Synced ({} lines)", l.lines.len()) } else { tr!("テキストのみ（{} 行）", "Plain text ({} lines)", l.lines.len()) }));
+            v.push(detail(tr!("種類", "Kind", "النوع", "Speco"), if l.synced { tr!("同期歌詞（{} 行）", "Synced ({} lines)", "متزامنة ({} سطر)", "Sinkronigita ({} linioj)", l.lines.len()) } else { tr!("テキストのみ（{} 行）", "Plain text ({} lines)", "نص فقط ({} سطر)", "Nur teksto ({} linioj)", l.lines.len()) }));
         }
         let order: Vec<&str> = s.saved.settings.lyric_sources.iter().filter(|x| x.enabled).map(|x| lyrics::source_name(&x.id)).collect();
-        v.push(detail(tr!("検索順", "Search order"), if order.is_empty() { tr!("すべてオフ", "All off").to_string() } else { order.join(" → ") }));
+        v.push(detail(tr!("検索順", "Search order", "ترتيب البحث", "Serĉordo"), if order.is_empty() { tr!("すべてオフ", "All off", "الكل معطّل", "Ĉiuj malŝaltitaj").to_string() } else { order.join(" → ") }));
 
-        v.push(detail_header(tr!("ストリーム", "Stream")));
-        v.push(detail(tr!("取得元", "Source"), cached_stream(s, &t.video_id).map(|x| x.source).filter(|x| !x.is_empty()).unwrap_or_else(|| "—".into())));
+        v.push(detail_header(tr!("ストリーム", "Stream", "البث", "Fluo")));
+        v.push(detail(tr!("取得元", "Source", "المصدر", "Fonto"), cached_stream(s, &t.video_id).map(|x| x.source).filter(|x| !x.is_empty()).unwrap_or_else(|| "—".into())));
         let codec = prop("audio-codec-name").unwrap_or_else(|| "—".into());
         let rate = prop("audio-params/samplerate").map(|r| format!(" / {r} Hz")).unwrap_or_default();
         let bitrate = prop("audio-bitrate")
@@ -581,35 +581,35 @@ fn refresh_details(ui: &AppWindow) {
             .filter(|b| *b > 0.0)
             .map(|b| format!(" / {:.0} kbps", b / 1000.0))
             .unwrap_or_default();
-        v.push(detail(tr!("形式", "Format"), format!("{codec}{rate}{bitrate}")));
-        v.push(detail(tr!("音質の設定", "Quality setting"), [tr!("高", "High"), tr!("標準", "Normal"), tr!("低", "Low")][quality(s) as usize].clone()));
-        v.push(detail(tr!("チャンネル", "Channels"), if st.mono { tr!("モノラル", "Mono") } else { tr!("ステレオ", "Stereo") }));
-        v.push(detail(tr!("再生デバイス", "Output device"), if device.is_empty() { tr!("システムの既定", "System default").to_string() } else { device }));
+        v.push(detail(tr!("形式", "Format", "التنسيق", "Formato"), format!("{codec}{rate}{bitrate}")));
+        v.push(detail(tr!("音質の設定", "Quality setting", "إعداد الجودة", "Kvalita agordo"), [tr!("高", "High", "عالية", "Alta"), tr!("標準", "Normal", "عادية", "Normala"), tr!("低", "Low", "منخفضة", "Malalta")][quality(s) as usize].clone()));
+        v.push(detail(tr!("チャンネル", "Channels", "القنوات", "Kanaloj"), if st.mono { tr!("モノラル", "Mono", "أحادي", "Monofonia") } else { tr!("ステレオ", "Stereo", "ستيريو", "Stereofonia") }));
+        v.push(detail(tr!("再生デバイス", "Output device", "جهاز الإخراج", "Elira aparato"), if device.is_empty() { tr!("システムの既定", "System default", "افتراضي النظام", "Sistema defaŭlto").to_string() } else { device }));
 
-        v.push(detail_header(tr!("音量の正規化（曲ごとの音量をそろえる）", "Normalisation (same volume for every song)")));
-        v.push(detail(tr!("状態", "State"), on_off(st.normalize)));
+        v.push(detail_header(tr!("音量の正規化（曲ごとの音量をそろえる）", "Normalisation (same volume for every song)", "تسوية الصوت (نفس مستوى الصوت لكل أغنية)", "Normigo (sama laŭteco por ĉiu kanto)")));
+        v.push(detail(tr!("状態", "State", "الحالة", "Stato"), on_off(st.normalize)));
         match s.loudness.get(&t.video_id) {
             Some(Some(db)) => {
-                v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("基準より {db:+.1} dB", "{db:+.1} dB from the reference")));
+                v.push(detail(tr!("曲のラウドネス", "Song loudness", "جهارة الأغنية", "Laŭteco de la kanto"), tr!("基準より {db:+.1} dB", "{db:+.1} dB from the reference", "{db:+.1} dB عن المرجع", "{db:+.1} dB de la referenco")));
                 let gain = if st.normalize { (-db).clamp(-15.0, 6.0) } else { 0.0 };
-                v.push(detail(tr!("適用中の補正", "Applied gain"), format!("{gain:+.1} dB")));
+                v.push(detail(tr!("適用中の補正", "Applied gain", "التعويض المطبَّق", "Aplikata gajno"), format!("{gain:+.1} dB")));
             }
-            Some(None) => v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("取得できませんでした（ログイン時のみ取得できます）", "Not available (only while logged in)"))),
-            None if s.loudness_req.contains(&t.video_id) => v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("取得中…", "Loading…"))),
-            None => v.push(detail(tr!("曲のラウドネス", "Song loudness"), if st.normalize { tr!("未取得（ログインが必要です）", "Not loaded (needs a login)") } else { "—".into() })),
+            Some(None) => v.push(detail(tr!("曲のラウドネス", "Song loudness", "جهارة الأغنية", "Laŭteco de la kanto"), tr!("取得できませんでした（ログイン時のみ取得できます）", "Not available (only while logged in)", "غير متاح (فقط عند تسجيل الدخول)", "Ne disponebla (nur dum ensaluto)"))),
+            None if s.loudness_req.contains(&t.video_id) => v.push(detail(tr!("曲のラウドネス", "Song loudness", "جهارة الأغنية", "Laŭteco de la kanto"), tr!("取得中…", "Loading…", "جارٍ التحميل…", "Ŝargante…"))),
+            None => v.push(detail(tr!("曲のラウドネス", "Song loudness", "جهارة الأغنية", "Laŭteco de la kanto"), if st.normalize { tr!("未取得（ログインが必要です）", "Not loaded (needs a login)", "لم يُحمَّل (يتطلب تسجيل الدخول)", "Ne ŝargita (bezonas ensaluton)") } else { "—".into() })),
         }
 
-        v.push(detail_header(tr!("音量の一定化（曲の中の音量をそろえる）", "Volume levelling (even volume within a song)")));
-        v.push(detail(tr!("状態", "State"), on_off(st.level)));
+        v.push(detail_header(tr!("音量の一定化（曲の中の音量をそろえる）", "Volume levelling (even volume within a song)", "موازنة مستوى الصوت (صوت متساوٍ داخل الأغنية)", "Ebenigo de laŭteco (egala laŭteco ene de kanto)")));
+        v.push(detail(tr!("状態", "State", "الحالة", "Stato"), on_off(st.level)));
         if st.level {
             let (f, g, m) = level_params(st.level_strength);
-            v.push(detail(tr!("強さ", "Strength"), format!("{:.0}%", st.level_strength)));
-            v.push(detail(tr!("平滑化の幅", "Smoothing window"), tr!("約 {:.2} 秒", "about {:.2} s", (f * g) as f32 / 1000.0)));
-            v.push(detail(tr!("目標の音量", "Target level"), tr!("RMS -14 dBFS（ピーク -0.4 dBFS まで）", "RMS -14 dBFS (peaks up to -0.4 dBFS)")));
-            v.push(detail(tr!("最大の増幅", "Maximum gain"), format!("+{:.1} dB", 20.0 * m.log10())));
+            v.push(detail(tr!("強さ", "Strength", "الشدة", "Forto"), format!("{:.0}%", st.level_strength)));
+            v.push(detail(tr!("平滑化の幅", "Smoothing window", "نافذة التنعيم", "Glatiga fenestro"), tr!("約 {:.2} 秒", "about {:.2} s", "نحو {:.2} ثانية", "ĉirkaŭ {:.2} s", (f * g) as f32 / 1000.0)));
+            v.push(detail(tr!("目標の音量", "Target level", "المستوى المستهدف", "Cela nivelo"), tr!("RMS -14 dBFS（ピーク -0.4 dBFS まで）", "RMS -14 dBFS (peaks up to -0.4 dBFS)", "RMS -14 dBFS (القمم حتى -0.4 dBFS)", "RMS -14 dBFS (pintoj ĝis -0.4 dBFS)")));
+            v.push(detail(tr!("最大の増幅", "Maximum gain", "أقصى تضخيم", "Maksimuma gajno"), format!("+{:.1} dB", 20.0 * m.log10())));
         }
 
-        v.push(detail_header(tr!("その他の音声処理", "Other audio processing")));
+        v.push(detail_header(tr!("その他の音声処理", "Other audio processing", "معالجة صوتية أخرى", "Alia sonprilaboro")));
         let eq = if st.eq_enabled {
             let bands: Vec<String> = EQ_BANDS
                 .iter()
@@ -617,14 +617,14 @@ fn refresh_details(ui: &AppWindow) {
                 .filter(|(_, g)| g.abs() >= 0.5)
                 .map(|(f, g)| if *f >= 1000 { format!("{}k {g:+.0}", f / 1000) } else { format!("{f} {g:+.0}") })
                 .collect();
-            if bands.is_empty() { tr!("オン（すべて 0 dB）", "On (all 0 dB)").to_string() } else { tr!("オン（{}）", "On ({})", bands.join(", ")) }
+            if bands.is_empty() { tr!("オン（すべて 0 dB）", "On (all 0 dB)", "مفعّل (الكل 0 dB)", "Ŝaltita (ĉio 0 dB)").to_string() } else { tr!("オン（{}）", "On ({})", "مفعّل ({})", "Ŝaltita ({})", bands.join(", ")) }
         } else {
-            tr!("オフ", "Off").into()
+            tr!("オフ", "Off", "معطّل", "Malŝaltita").into()
         };
-        v.push(detail(tr!("イコライザー", "Equalizer"), eq));
-        v.push(detail(tr!("リミッター", "Limiter"), if st.normalize || st.eq_enabled || st.level { tr!("オン（クリップ防止）", "On (prevents clipping)") } else { tr!("オフ", "Off") }));
-        v.push(detail(tr!("1 曲リピート", "Repeat one"), on_off(st.repeat_one)));
-        v.push(detail(tr!("キュー終了後", "After the queue"), [tr!("停止する", "Stop"), tr!("キューを繰り返す", "Repeat the queue"), tr!("おすすめの曲を再生", "Play recommended songs")][st.end_action.clamp(0, 2) as usize].clone()));
+        v.push(detail(tr!("イコライザー", "Equalizer", "المعادل", "Egaligilo"), eq));
+        v.push(detail(tr!("リミッター", "Limiter", "المحدِّد", "Limigilo"), if st.normalize || st.eq_enabled || st.level { tr!("オン（クリップ防止）", "On (prevents clipping)", "مفعّل (يمنع التشويه)", "Ŝaltita (malhelpas tondadon)") } else { tr!("オフ", "Off", "معطّل", "Malŝaltita") }));
+        v.push(detail(tr!("1 曲リピート", "Repeat one", "تكرار أغنية واحدة", "Ripeti unu"), on_off(st.repeat_one)));
+        v.push(detail(tr!("キュー終了後", "After the queue", "بعد انتهاء قائمة الانتظار", "Post la vico"), [tr!("停止する", "Stop", "إيقاف", "Halti"), tr!("キューを繰り返す", "Repeat the queue", "تكرار قائمة الانتظار", "Ripeti la vicon"), tr!("おすすめの曲を再生", "Play recommended songs", "تشغيل الأغاني المقترحة", "Ludi rekomenditajn kantojn")][st.end_action.clamp(0, 2) as usize].clone()));
         v
     });
     // Update the shown model in place: replacing it would scroll the panel back to the top
@@ -657,7 +657,7 @@ fn refresh_devices(ui: &AppWindow) {
     let mut labels: Vec<SharedString> = Vec::new();
     for d in v.as_array().into_iter().flatten() {
         let name = d["name"].as_str().unwrap_or_default().to_string();
-        let label = if name == "auto" { tr!("システムの既定", "System default").to_string() } else { d["description"].as_str().unwrap_or(&name).to_string() };
+        let label = if name == "auto" { tr!("システムの既定", "System default", "افتراضي النظام", "Sistema defaŭlto").to_string() } else { d["description"].as_str().unwrap_or(&name).to_string() };
         names.push(name);
         labels.push(label.into());
     }
@@ -701,7 +701,7 @@ fn read_settings(ui: &AppWindow) {
         st.discord = g.get_discord();
         st.close_to_tray = g.get_close_to_tray();
         st.theme = g.get_theme_mode().clamp(0, 2);
-        let language = g.get_language_mode().clamp(0, 2);
+        let language = g.get_language_mode().clamp(0, 4);
         lang_changed = st.language != language;
         st.language = language;
         st.check_updates = g.get_check_updates();
@@ -714,7 +714,7 @@ fn read_settings(ui: &AppWindow) {
         request_loudness(s, cur);
         apply_audio(s)
     })
-    .map_err(|e| show_toast(ui, tr!("音声フィルターを適用できませんでした: {e}", "Could not apply the audio filters: {e}")))
+    .map_err(|e| show_toast(ui, tr!("音声フィルターを適用できませんでした: {e}", "Could not apply the audio filters: {e}", "تعذّر تطبيق مرشحات الصوت: {e}", "Ne eblis apliki la sonfiltrilojn: {e}")))
     .ok();
     cached_system_dark(true);
     apply_theme(ui);
@@ -884,7 +884,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_close_to_tray(st.close_to_tray);
     g.set_prefer_synced(st.prefer_synced);
     g.set_check_updates(st.check_updates);
-    g.set_language_mode(st.language.clamp(0, 2));
+    g.set_language_mode(st.language.clamp(0, 4));
     g.set_app_version(update::CURRENT.into());
     apply_theme(ui);
     g.set_is_windows(cfg!(windows));
@@ -994,7 +994,7 @@ fn maybe_autoplay(s: &mut State) {
 fn start(s: &mut State, idx: usize) -> Result<(), String> {
     let Some(q) = s.queue.get(idx) else { return Ok(()) };
     let (uid, vid) = (q.uid, q.track.video_id.clone());
-    let mpv = s.mpv.clone().ok_or(tr!("libmpv を読み込めていないため再生できません", "Cannot play because libmpv could not be loaded"))?;
+    let mpv = s.mpv.clone().ok_or(tr!("libmpv を読み込めていないため再生できません", "Cannot play because libmpv could not be loaded", "لا يمكن التشغيل لأن libmpv لم يُحمَّل", "Ne eblas ludi, ĉar libmpv ne ŝargiĝis"))?;
     s.now = Some(idx);
     s.radio_wait = false;
     match cached_stream(s, &vid) {
@@ -1151,8 +1151,8 @@ fn enqueue(ui: &AppWindow, tracks: Vec<Track>, next: bool) {
         s.queue.splice(at..at, items);
     });
     queue_changed(ui);
-    let what = if n == 1 { format!("「{first}」") } else { tr!("{n} 曲", "{n} songs") };
-    show_toast(ui, if next { tr!("{what}を次に再生します", "{what} will play next") } else { tr!("{what}を再生キューに追加しました", "Added {what} to the queue") });
+    let what = if n == 1 { format!("「{first}」") } else { tr!("{n} 曲", "{n} songs", "{n} أغنية", "{n} kantoj") };
+    show_toast(ui, if next { tr!("{what}を次に再生します", "{what} will play next", "سيُشغَّل {what} تاليًا", "{what} ludiĝos poste") } else { tr!("{what}を再生キューに追加しました", "Added {what} to the queue", "أُضيف {what} إلى قائمة الانتظار", "{what} aldonita al la vico") });
 }
 
 fn stop_playback(ui: &AppWindow) {
@@ -1254,9 +1254,9 @@ fn queue_dedupe(ui: &AppWindow) {
     });
     if removed > 0 {
         queue_changed(ui);
-        show_toast(ui, tr!("重複していた {removed} 曲を削除しました", "Removed {removed} duplicate songs"));
+        show_toast(ui, tr!("重複していた {removed} 曲を削除しました", "Removed {removed} duplicate songs", "أُزيلت الأغاني المكررة ({removed})", "Forigis {removed} duoblajn kantojn"));
     } else {
-        show_toast(ui, tr!("重複している曲はありません", "No duplicate songs"));
+        show_toast(ui, tr!("重複している曲はありません", "No duplicate songs", "لا توجد أغانٍ مكررة", "Neniuj duoblaj kantoj"));
     }
 }
 
@@ -1438,7 +1438,7 @@ fn playlist_move(ui: &AppWindow, from: usize, to: usize) {
     let Some((browse_id, set_id, before)) = edit else { return };
     show_page_tracks(ui, true);
     if set_id.is_empty() {
-        show_toast(ui, tr!("この曲は移動できません", "This song cannot be moved"));
+        show_toast(ui, tr!("この曲は移動できません", "This song cannot be moved", "لا يمكن نقل هذه الأغنية", "Ĉi tiu kanto ne estas movebla"));
         return;
     }
     with(|s| {
@@ -1461,7 +1461,7 @@ fn playlist_remove(ui: &AppWindow, index: usize) {
     });
     let Some((browse_id, t)) = edit else { return };
     show_page_tracks(ui, true);
-    let done = tr!("「{}」をプレイリストから削除しました", "Removed \"{}\" from the playlist", t.title);
+    let done = tr!("「{}」をプレイリストから削除しました", "Removed \"{}\" from the playlist", "أُزيلت «{}» من قائمة التشغيل", "Forigis „{}“ el la ludlisto", t.title);
     with(|s| {
         let edits = vec![ytm::PlaylistEdit::Remove { video_id: t.video_id.clone(), set_id: t.set_id.clone() }];
         let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id, edits, done });
@@ -1493,7 +1493,7 @@ fn picker_pick(ui: &AppWindow, i: i32) {
     with(|s| {
         let Some((id, title)) = s.add_options.get(i as usize).cloned() else { return };
         let video_id = std::mem::take(&mut s.add_vid);
-        let done = tr!("「{title}」に追加しました", "Added to \"{title}\"");
+        let done = tr!("「{title}」に追加しました", "Added to \"{title}\"", "أُضيفت إلى «{title}»", "Aldonita al „{title}“");
         let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id: format!("VL{id}"), edits: vec![ytm::PlaylistEdit::Add { video_id }], done });
     });
 }
@@ -1868,10 +1868,10 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 return;
             }
             let title = if page.title.is_empty() { g.get_pl_title().to_string() } else { page.title.clone() };
-            let count = tr!("{} 曲", "{} songs", page.tracks.len());
+            let count = tr!("{} 曲", "{} songs", "{} أغنية", "{} kantoj", page.tracks.len());
             let subtitle = if page.subtitle.is_empty() {
                 count
-            } else if [" 曲", " トラック", " song", " track"].iter().any(|w| page.subtitle.contains(w)) {
+            } else if [" 曲", " トラック", " song", " track", "أغني", "أغان", "مقطع", "مقاطع"].iter().any(|w| page.subtitle.contains(w)) {
                 page.subtitle.clone()
             } else {
                 format!("{} · {count}", page.subtitle)
@@ -1919,7 +1919,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         UiMsg::PageError { req, msg } => {
             if with(|s| s.page_req == req) {
                 g.set_tracks_loading(false);
-                show_toast(ui, tr!("読み込みに失敗しました: {msg}", "Could not load: {msg}"));
+                show_toast(ui, tr!("読み込みに失敗しました: {msg}", "Could not load: {msg}", "تعذّر التحميل: {msg}", "Ne eblis ŝargi: {msg}"));
             }
         }
         UiMsg::Results { req, tracks } => {
@@ -1966,7 +1966,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             }
         }
         UiMsg::PlaylistCreated { browse_id, title, open } => {
-            show_toast(ui, tr!("プレイリスト「{title}」を作成しました", "Created the playlist \"{title}\""));
+            show_toast(ui, tr!("プレイリスト「{title}」を作成しました", "Created the playlist \"{title}\"", "أُنشئت قائمة التشغيل «{title}»", "Kreis la ludliston „{title}“"));
             if open {
                 open_playlist(ui, &browse_id, &title);
             }
@@ -1975,7 +1975,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             with(|s| s.saved.forget(&browse_id));
             schedule_save();
             refresh_sidebar(ui);
-            show_toast(ui, tr!("プレイリストを削除しました", "Deleted the playlist"));
+            show_toast(ui, tr!("プレイリストを削除しました", "Deleted the playlist", "حُذفت قائمة التشغيل", "Forigis la ludliston"));
             if g.get_page() == 3 && g.get_pl_id() == browse_id.as_str() {
                 g.invoke_go(2);
             }
@@ -2133,7 +2133,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                     }
                     Err(e) if waiting_idx.is_some() => {
                         s.waiting = None;
-                        Err(tr!("再生できませんでした: {e}", "Could not play: {e}"))
+                        Err(tr!("再生できませんでした: {e}", "Could not play: {e}", "تعذّر التشغيل: {e}", "Ne eblis ludi: {e}"))
                     }
                     Err(_) => Ok(()), // failed prefetch: retried when the song is reached
                 }
@@ -2166,7 +2166,7 @@ fn show_comments(ui: &AppWindow, result: &Result<Vec<Comment>, String>) {
         }
         Err(e) => {
             g.set_comments(ModelRc::default());
-            g.set_comments_error(tr!("コメントを取得できませんでした: {e}", "Could not load the comments: {e}").into());
+            g.set_comments_error(tr!("コメントを取得できませんでした: {e}", "Could not load the comments: {e}", "تعذّر تحميل التعليقات: {e}", "Ne eblis ŝargi la komentojn: {e}").into());
         }
     }
 }
@@ -2269,7 +2269,7 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
                 jump(ui, now);
             } else {
                 if reason == 4 {
-                    show_toast(ui, tr!("再生できなかったため次の曲へ進みます", "Could not play this song; skipping to the next one"));
+                    show_toast(ui, tr!("再生できなかったため次の曲へ進みます", "Could not play this song; skipping to the next one", "تعذّر تشغيل هذه الأغنية؛ الانتقال إلى التالية", "Ne eblis ludi ĉi tiun kanton; saltas al la sekva"));
                 }
                 play_next(ui);
             }
@@ -2332,7 +2332,7 @@ fn spawn_mpv_events(m: Arc<Mpv>, post: Poster) -> std::thread::JoinHandle<()> {
                     Event::EndFile { reason } => MpvMsg::EndFile(reason),
                     // Report broken audio filter chains (settings) to the user.
                     Event::Log { prefix, text } if prefix == "cplayer" && text.contains("filter") => {
-                        post(UiMsg::Toast(tr!("音声フィルターを初期化できませんでした（設定を確認してください）", "Could not set up the audio filters (check the settings)").into()));
+                        post(UiMsg::Toast(tr!("音声フィルターを初期化できませんでした（設定を確認してください）", "Could not set up the audio filters (check the settings)", "تعذّر إعداد مرشحات الصوت (تحقّق من الإعدادات)", "Ne eblis pretigi la sonfiltrilojn (kontrolu la agordojn)").into()));
                         continue;
                     }
                     Event::Property { id, value } => match (id, value) {
@@ -2620,7 +2620,7 @@ fn main() {
         w.unwrap().global::<AppState>().set_web_login(true);
         let (api, post) = with(|s| (s.api.clone(), s.post.clone()));
         post(UiMsg::Busy(true));
-        post(UiMsg::Status(tr!("ブラウザを起動しています…", "Starting the browser…")));
+        post(UiMsg::Status(tr!("ブラウザを起動しています…", "Starting the browser…", "جارٍ تشغيل المتصفح…", "Lanĉante la retumilon…")));
         std::thread::spawn(move || {
             let status = |m: &str| post(UiMsg::Status(m.to_string()));
             match weblogin::login(&status) {
@@ -2722,7 +2722,7 @@ fn main() {
         });
         ui.global::<AppState>().set_pl_pinned(pinned);
         refresh_sidebar(&ui);
-        show_toast(&ui, if pinned { tr!("ピン留めしました", "Pinned") } else { tr!("ピン留めを解除しました", "Unpinned") });
+        show_toast(&ui, if pinned { tr!("ピン留めしました", "Pinned", "تم التثبيت", "Fiksita") } else { tr!("ピン留めを解除しました", "Unpinned", "أُلغي التثبيت", "Malfiksita") });
     });
 
     let w = ui.as_weak();
@@ -2737,7 +2737,7 @@ fn main() {
                     0 => enqueue(&ui, vec![t], true),
                     1 => enqueue(&ui, vec![t], false),
                     2 => {
-                        show_toast(&ui, tr!("ダウンロードを開始しました: {}", "Download started: {}", t.title));
+                        show_toast(&ui, tr!("ダウンロードを開始しました: {}", "Download started: {}", "بدأ التنزيل: {}", "Elŝuto komenciĝis: {}", t.title));
                         worker::spawn_download(t, with(|s| s.post.clone()));
                     }
                     3 => {
@@ -3029,7 +3029,7 @@ fn main() {
         #[cfg(not(windows))]
         let r = std::process::Command::new("xdg-open").arg(&dir).spawn();
         if r.is_err() {
-            show_toast(&w.unwrap(), tr!("フォルダ: {}", "Folder: {}", dir.display()));
+            show_toast(&w.unwrap(), tr!("フォルダ: {}", "Folder: {}", "المجلد: {}", "Dosierujo: {}", dir.display()));
         }
     });
     let w = ui.as_weak();
@@ -3041,7 +3041,7 @@ fn main() {
             return;
         }
         if open_url(&url).is_err() {
-            show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}"));
+            show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}", "يُرجى فتحه في متصفح: {url}", "Bonvolu malfermi ĝin en retumilo: {url}"));
         }
     });
     let w = ui.as_weak();
@@ -3079,7 +3079,7 @@ fn main() {
         let w = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(500), move || {
             if let Some(ui) = w.upgrade() {
-                show_toast(&ui, tr!("{e}（再生は無効です）", "{e} (playback is disabled)"));
+                show_toast(&ui, tr!("{e}（再生は無効です）", "{e} (playback is disabled)", "{e} (التشغيل معطَّل)", "{e} (ludado malŝaltita)"));
             }
         });
     }

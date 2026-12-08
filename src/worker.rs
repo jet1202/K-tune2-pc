@@ -127,7 +127,7 @@ fn import_from_browser(browser: &str) -> Result<CookieJar, String> {
     cmd.args(["--ignore-config", "--no-warnings", "--cookies-from-browser", browser, "--cookies"]).arg(&tmp);
     hide_console(&mut cmd);
     // yt-dlp exits with "no URL" but still writes the cookie jar it loaded from the browser.
-    let out = cmd.output().map_err(|e| tr!("yt-dlp を起動できません（インストールされていますか？）: {e}", "Cannot start yt-dlp (is it installed?): {e}"))?;
+    let out = cmd.output().map_err(|e| tr!("yt-dlp を起動できません（インストールされていますか？）: {e}", "Cannot start yt-dlp (is it installed?): {e}", "تعذّر تشغيل yt-dlp (هل هو مثبّت؟): {e}", "Ne eblas lanĉi yt-dlp (ĉu ĝi estas instalita?): {e}"))?;
     let text = std::fs::read_to_string(&tmp);
     let _ = std::fs::remove_file(&tmp); // contains every cookie of the browser – never keep it
     let mut jar = match text {
@@ -135,18 +135,18 @@ fn import_from_browser(browser: &str) -> Result<CookieJar, String> {
         Err(_) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("").trim().to_string();
-            return Err(tr!("{browser} から Cookie を読み込めませんでした。{line}", "Could not read the cookies from {browser}. {line}"));
+            return Err(tr!("{browser} から Cookie を読み込めませんでした。{line}", "Could not read the cookies from {browser}. {line}", "تعذّرت قراءة ملفات تعريف الارتباط من {browser}. {line}", "Ne eblis legi la kuketojn el {browser}. {line}"));
         }
     };
     jar.retain_youtube();
     if jar.sapisid().is_none() {
-        return Err(tr!("{browser} に YouTube のログイン情報が見つかりませんでした。ブラウザで music.youtube.com にログインしてから再試行してください。", "No YouTube login found in {browser}. Log in to music.youtube.com in the browser and try again."));
+        return Err(tr!("{browser} に YouTube のログイン情報が見つかりませんでした。ブラウザで music.youtube.com にログインしてから再試行してください。", "No YouTube login found in {browser}. Log in to music.youtube.com in the browser and try again.", "لم يُعثر على تسجيل دخول YouTube في {browser}. سجّل الدخول إلى music.youtube.com في المتصفح ثم حاول مجددًا.", "Neniu YouTube-ensaluto trovita en {browser}. Ensalutu al music.youtube.com en la retumilo kaj reprovu."));
     }
     Ok(jar)
 }
 
 fn short_count(n: u64) -> String {
-    if crate::i18n::en() {
+    if !crate::i18n::ja() {
         let f = |v: f64, unit: &str| format!("{v:.1}{unit}").replace(&format!(".0{unit}"), unit);
         return match n {
             0 => String::new(),
@@ -199,9 +199,9 @@ pub fn spawn_comments(video_id: String, post: Poster) {
                 }),
             Ok(out) => {
                 let err = String::from_utf8_lossy(&out.stderr);
-                Err(err.lines().rev().find(|l| l.contains("ERROR")).map(|l| l.trim().to_string()).unwrap_or_else(|| tr!("取得に失敗しました", "Could not load")))
+                Err(err.lines().rev().find(|l| l.contains("ERROR")).map(|l| l.trim().to_string()).unwrap_or_else(|| tr!("取得に失敗しました", "Could not load", "تعذّر التحميل", "Ne eblis ŝargi")))
             }
-            Err(e) => Err(tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}")),
+            Err(e) => Err(tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}", "تعذّر تشغيل yt-dlp: {e}", "Ne eblas lanĉi yt-dlp: {e}")),
         };
         post(UiMsg::Comments { video_id, result });
     });
@@ -224,13 +224,13 @@ pub fn spawn_download(track: Track, post: Poster) {
         cmd.arg(format!("https://music.youtube.com/watch?v={}", track.video_id));
         hide_console(&mut cmd);
         let msg = match cmd.output() {
-            Ok(out) if out.status.success() => tr!("ダウンロードしました: {}（{}）", "Downloaded: {} ({})", track.title, dir.display()),
+            Ok(out) if out.status.success() => tr!("ダウンロードしました: {}（{}）", "Downloaded: {} ({})", "تم التنزيل: {} ({})", "Elŝutita: {} ({})", track.title, dir.display()),
             Ok(out) => {
                 let err = String::from_utf8_lossy(&out.stderr);
                 let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("").trim().to_string();
-                tr!("ダウンロードに失敗しました: {} {line}", "Download failed: {} {line}", track.title)
+                tr!("ダウンロードに失敗しました: {} {line}", "Download failed: {} {line}", "فشل التنزيل: {} {line}", "Elŝuto malsukcesis: {} {line}", track.title)
             }
-            Err(e) => tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}"),
+            Err(e) => tr!("yt-dlp を起動できません: {e}", "Cannot start yt-dlp: {e}", "تعذّر تشغيل yt-dlp: {e}", "Ne eblas lanĉi yt-dlp: {e}"),
         };
         post(UiMsg::Toast(msg));
     });
@@ -252,7 +252,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     return false;
                 }
                 let r = CookieJar::load_from(&account_cookie_path(&accounts.active))
-                    .ok_or_else(|| tr!("保存されたログイン情報を読み込めません。", "Could not read the saved login.").to_string())
+                    .ok_or_else(|| tr!("保存されたログイン情報を読み込めません。", "Could not read the saved login.", "تعذّرت قراءة بيانات تسجيل الدخول المحفوظة.", "Ne eblas legi la konservitan ensaluton.").to_string())
                     .and_then(|jar| Client::new(&jar))
                     .and_then(|c| c.account_info().map(|n| (c, n)));
                 match r {
@@ -307,11 +307,11 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                 let Some(c) = client else { return };
                 match c.library_playlists() {
                     Ok(p) => post(UiMsg::Library(p)),
-                    Err(e) => post(UiMsg::Toast(tr!("ライブラリの取得に失敗: {e}", "Could not load the library: {e}"))),
+                    Err(e) => post(UiMsg::Toast(tr!("ライブラリの取得に失敗: {e}", "Could not load the library: {e}", "تعذّر تحميل المكتبة: {e}", "Ne eblis ŝargi la bibliotekon: {e}"))),
                 }
                 match c.home() {
                     Ok(h) => post(UiMsg::Home(h)),
-                    Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}"))),
+                    Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}", "تعذّر تحميل الصفحة الرئيسية: {e}", "Ne eblis ŝargi la hejmpaĝon: {e}"))),
                 }
             };
 
@@ -320,11 +320,11 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     // Debug builds only: KTUNE_DEMO=1 skips login and shows public playlists.
                     ApiCmd::Init if demo => {
                         let c = Client::anonymous();
-                        post(UiMsg::LoggedIn { name: tr!("デモモード（未ログイン）", "Demo mode (not logged in)").into(), accounts: accounts.clone() });
+                        post(UiMsg::LoggedIn { name: tr!("デモモード（未ログイン）", "Demo mode (not logged in)", "الوضع التجريبي (دون تسجيل دخول)", "Demonstra reĝimo (ne ensalutinta)").into(), accounts: accounts.clone() });
                         let pl = |id: &str, title: &str| Playlist {
                             browse_id: id.into(),
                             title: title.into(),
-                            subtitle: tr!("公開プレイリスト", "Public playlist").into(),
+                            subtitle: tr!("公開プレイリスト", "Public playlist", "قائمة تشغيل عامة", "Publika ludlisto").into(),
                             thumbs: vec![],
                         };
                         post(UiMsg::Library(vec![
@@ -333,7 +333,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         ]));
                         match c.home() {
                             Ok(h) => post(UiMsg::Home(h)),
-                            Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}"))),
+                            Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}", "تعذّر تحميل الصفحة الرئيسية: {e}", "Ne eblis ŝargi la hejmpaĝon: {e}"))),
                         }
                         client = Some(c);
                     }
@@ -345,7 +345,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     }
                     ApiCmd::LoginCookie(text) => {
                         post(UiMsg::Busy(true));
-                        post(UiMsg::Status(tr!("確認中…", "Checking…").into()));
+                        post(UiMsg::Status(tr!("確認中…", "Checking…", "جارٍ التحقق…", "Kontrolante…").into()));
                         let mut jar = CookieJar::parse_any(&text);
                         jar.retain_youtube();
                         match add_account(jar, &mut accounts, &mut client) {
@@ -355,7 +355,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     }
                     ApiCmd::LoginJar(jar) => {
                         post(UiMsg::Busy(true));
-                        post(UiMsg::Status(tr!("確認中…", "Checking…").into()));
+                        post(UiMsg::Status(tr!("確認中…", "Checking…", "جارٍ التحقق…", "Kontrolante…").into()));
                         match add_account(jar, &mut accounts, &mut client) {
                             Ok(()) => load_lists(&client),
                             Err(msg) => post(UiMsg::LoginFailed(msg)),
@@ -363,7 +363,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     }
                     ApiCmd::LoginBrowser(browser) => {
                         post(UiMsg::Busy(true));
-                        post(UiMsg::Status(tr!("{browser} から取り込み中…", "Importing from {browser}…")));
+                        post(UiMsg::Status(tr!("{browser} から取り込み中…", "Importing from {browser}…", "جارٍ الاستيراد من {browser}…", "Importante el {browser}…")));
                         match import_from_browser(&browser).and_then(|jar| add_account(jar, &mut accounts, &mut client)) {
                             Ok(()) => load_lists(&client),
                             Err(msg) => post(UiMsg::LoginFailed(msg)),
@@ -410,7 +410,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                                     post(UiMsg::Library(p));
                                 }
                             }
-                            Err(e) => post(UiMsg::Toast(tr!("プレイリストを削除できませんでした: {e}", "Could not delete the playlist: {e}"))),
+                            Err(e) => post(UiMsg::Toast(tr!("プレイリストを削除できませんでした: {e}", "Could not delete the playlist: {e}", "تعذّر حذف قائمة التشغيل: {e}", "Ne eblis forigi la ludliston: {e}"))),
                         }
                     }
                     ApiCmd::PlaylistEdit { browse_id, edits, done } => {
@@ -431,7 +431,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                     ApiCmd::AddOptions { video_id } => {
                         let result = match &client {
                             Some(c) => c.add_to_playlist_options(&video_id),
-                            None => Err(tr!("ログインが必要です", "You need to log in")),
+                            None => Err(tr!("ログインが必要です", "You need to log in", "يلزم تسجيل الدخول", "Vi devas ensaluti")),
                         };
                         post(UiMsg::AddOptions { video_id, result });
                     }
@@ -439,7 +439,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         if let Some(c) = &client {
                             match c.library_playlists() {
                                 Ok(p) => post(UiMsg::Library(p)),
-                                Err(e) => post(UiMsg::Toast(tr!("ライブラリの取得に失敗: {e}", "Could not load the library: {e}"))),
+                                Err(e) => post(UiMsg::Toast(tr!("ライブラリの取得に失敗: {e}", "Could not load the library: {e}", "تعذّر تحميل المكتبة: {e}", "Ne eblis ŝargi la bibliotekon: {e}"))),
                             }
                         }
                     }
@@ -447,7 +447,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         if let Some(c) = &client {
                             match c.home() {
                                 Ok(h) => post(UiMsg::Home(h)),
-                                Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}"))),
+                                Err(e) => post(UiMsg::Toast(tr!("ホームの取得に失敗: {e}", "Could not load the home page: {e}", "تعذّر تحميل الصفحة الرئيسية: {e}", "Ne eblis ŝargi la hejmpaĝon: {e}"))),
                             }
                         }
                     }
@@ -464,7 +464,7 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                             Ok(tracks) => post(UiMsg::Results { req, tracks }),
                             Err(e) => {
                                 post(UiMsg::Results { req, tracks: vec![] });
-                                post(UiMsg::Toast(tr!("検索に失敗しました: {e}", "Search failed: {e}")));
+                                post(UiMsg::Toast(tr!("検索に失敗しました: {e}", "Search failed: {e}", "فشل البحث: {e}", "Serĉo malsukcesis: {e}")));
                             }
                         }
                     }

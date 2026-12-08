@@ -171,9 +171,9 @@ impl CookieJar {
 
     pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| tr!("設定フォルダを作成できません: {e}", "Cannot create the settings folder: {e}"))?;
+            std::fs::create_dir_all(dir).map_err(|e| tr!("設定フォルダを作成できません: {e}", "Cannot create the settings folder: {e}", "تعذّر إنشاء مجلد الإعدادات: {e}", "Ne eblas krei la agordan dosierujon: {e}"))?;
         }
-        std::fs::write(path, self.to_netscape()).map_err(|e| tr!("Cookie を保存できません: {e}", "Cannot save the cookie: {e}"))?;
+        std::fs::write(path, self.to_netscape()).map_err(|e| tr!("Cookie を保存できません: {e}", "Cannot save the cookie: {e}", "تعذّر حفظ ملفات تعريف الارتباط: {e}", "Ne eblas konservi la kuketojn: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

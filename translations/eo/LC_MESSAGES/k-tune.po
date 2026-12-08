@@ -1,0 +1,426 @@
+# Esperanto translation of the K-tune UI (the UI is written in Japanese).
+# Generated from the @tr() strings in ui/app.slint.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: eo\n"
+
+msgid "システムの既定"
+msgstr "Sistema defaŭlto"
+
+msgid "おすすめの曲"
+msgstr "Rekomenditaj"
+
+msgid "読み込み中…"
+msgstr "Ŝargante…"
+
+msgid "最近再生したプレイリスト"
+msgstr "Lastatempe luditaj ludlistoj"
+
+msgid "表示できるおすすめがありません"
+msgstr "Neniuj rekomendoj por montri"
+
+msgid "曲を検索"
+msgstr "Serĉi kantojn"
+
+msgid "曲名やアーティスト名で検索できます"
+msgstr "Serĉu laŭ kanttitolo aŭ artistonomo"
+
+msgid "見つかりませんでした"
+msgstr "Nenio trovita"
+
+msgid "ライブラリ"
+msgstr "Biblioteko"
+
+msgid "新しいプレイリスト"
+msgstr "Nova ludlisto"
+
+msgid "プレイリストがありません"
+msgstr "Neniuj ludlistoj"
+
+msgid "左のつまみをドラッグして並べ替えます。YouTube Music にも反映されます。"
+msgstr "Trenu la tenilojn maldekstre por reordigi. La nova ordo estas konservata ankaŭ en YouTube Music."
+
+msgid "完了"
+msgstr "Farite"
+
+msgid "再生"
+msgstr "Ludi"
+
+msgid "シャッフル"
+msgstr "Miksi"
+
+msgid "デフォルト"
+msgstr "Defaŭlta"
+
+msgid "逆順"
+msgstr "Inversa"
+
+msgid "タイトル"
+msgstr "Titolo"
+
+msgid "アーティスト"
+msgstr "Artisto"
+
+msgid "アルバム"
+msgstr "Albumo"
+
+msgid "短い順"
+msgstr "Plej mallongaj unue"
+
+msgid "長い順"
+msgstr "Plej longaj unue"
+
+msgid "曲がありません"
+msgstr "Neniuj kantoj"
+
+msgid "優先度を上げる"
+msgstr "Movi supren"
+
+msgid "優先度を下げる"
+msgstr "Movi malsupren"
+
+msgid "設定"
+msgstr "Agordoj"
+
+msgid "外観"
+msgstr "Aspekto"
+
+msgid "言語"
+msgstr "Lingvo"
+
+msgid "テーマ"
+msgstr "Etoso"
+
+msgid "ダーク"
+msgstr "Malhela"
+
+msgid "ライト"
+msgstr "Hela"
+
+msgid "アクセントカラー"
+msgstr "Akcenta koloro"
+
+msgid "ボタンや見出しなど、強調する部分の色です。"
+msgstr "La koloro de butonoj, titoloj kaj aliaj emfazitaj partoj."
+
+msgid "シークバーの色"
+msgstr "Koloro de la progresbreto"
+
+msgid "左から「アクセントカラーと同じ」「白（ライトテーマでは黒）」、その後は各色です。"
+msgstr "De maldekstre: „sama kiel la akcenta koloro“, „blanka (nigra en la hela etoso)“, poste ĉiu koloro."
+
+msgid "音量"
+msgstr "Laŭteco"
+
+msgid "曲ごとの音量をそろえる（ノーマライズ）"
+msgstr "Sama laŭteco por ĉiu kanto (normigo)"
+
+msgid "曲ごとの音量差をなくし、どの曲も同じ大きさで再生します。YouTube Music の曲ごとのラウドネス値を使うため、ログイン時のみ有効です。"
+msgstr "Forigas laŭtecajn diferencojn inter kantoj, por ke ĉiuj ludiĝu same laŭte. Uzas la laŭtecon de ĉiu kanto el YouTube Music, do funkcias nur dum ensaluto."
+
+msgid "曲の中の音量を一定にする"
+msgstr "Ebenigi la laŭtecon ene de kanto"
+
+msgid "小さい音を持ち上げ、大きい音を抑えます（YouTube の「一定音量」に相当）。"
+msgstr "Plilaŭtigas mallaŭtajn partojn kaj mallaŭtigas laŭtajn (kiel „Stabila laŭteco“ de YouTube)."
+
+msgid "一定化の強さ"
+msgstr "Forto"
+
+msgid "音質・出力"
+msgstr "Kvalito kaj eligo"
+
+msgid "音質"
+msgstr "Sonkvalito"
+
+msgid "次に読み込む曲から反映されます。"
+msgstr "Validas ekde la sekva ŝargita kanto."
+
+msgid "高音質"
+msgstr "Alta"
+
+msgid "標準"
+msgstr "Normala"
+
+msgid "低音質（通信量を節約）"
+msgstr "Malalta (ŝparas datumojn)"
+
+msgid "モノラル再生"
+msgstr "Monofonia"
+
+msgid "左右のチャンネルを 1 つにまとめます。"
+msgstr "Miksas la maldekstran kaj dekstran kanalojn en unu."
+
+msgid "再生デバイス"
+msgstr "Elira aparato"
+
+msgid "曲の取得元"
+msgstr "Kantfontoj"
+
+msgid "上から順に試し、最初に取得できた音源を再生します。オフにした取得元は使いません。"
+msgstr "Provataj de supre; la unua funkcianta fonto ludiĝas. Malŝaltitaj fontoj ne estas uzataj."
+
+msgid "アドオン：設定フォルダの addons に JSON を置くと追加されます（書式は README を参照）。"
+msgstr "Aldonaĵoj: metu JSON-dosieron en la dosierujon addons de la agorda dosierujo por aldoni unu (vidu la README por la formato)."
+
+msgid "フォルダを開く"
+msgstr "Malfermi dosierujon"
+
+msgid "歌詞の取得元"
+msgstr "Kantotekstaj fontoj"
+
+msgid "上から順に探し、最初に見つかった歌詞を表示します。時間情報のある歌詞（同期歌詞）は再生位置に合わせて表示します。"
+msgstr "Serĉataj de supre; la unuaj trovitaj kantotekstoj montriĝas. Kantotekstoj kun tempindikoj (sinkronigitaj) sekvas la ludpozicion."
+
+msgid "同期歌詞を優先する"
+msgstr "Preferi sinkronigitajn kantotekstojn"
+
+msgid "上位の取得元に時間情報のない歌詞しかないとき、下位の取得元の同期歌詞を使います（見つかるまではテキストの歌詞を表示します）。"
+msgstr "Se pli alta fonto havas nur kantotekston sen tempindikoj, oni uzas sinkronigitan kantotekston el pli malalta fonto (la simpla teksto montriĝas, ĝis ĝi troviĝas)."
+
+msgid "イコライザー"
+msgstr "Egaligilo"
+
+msgid "リセット"
+msgstr "Restarigi"
+
+msgid "アプリ"
+msgstr "Aplikaĵo"
+
+msgid "Discord に再生中の曲を表示"
+msgstr "Montri la nunan kanton en Discord"
+
+msgid "Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。"
+msgstr "Montras la kanttitolon, artiston kaj kovrilon en via Discord-aktiveco (dum Discord funkcias)."
+
+msgid "新しいバージョンを確認する"
+msgstr "Kontroli novajn versiojn"
+
+msgid "起動時に GitHub のリリースを確認し、新しいバージョンがあればお知らせします。現在のバージョン: {}"
+msgstr "Kontrolas la GitHub-eldonojn ĉe lanĉo kaj sciigas vin pri nova versio. Nuna versio: {}"
+
+msgid "（{} が公開されています）"
+msgstr " ({} disponeblas)"
+
+msgid "ダウンロードページ"
+msgstr "Elŝuta paĝo"
+
+msgid "× で閉じたときにトレイに格納する"
+msgstr "Daŭre funkcii en la sistempleto post fermo per ×"
+
+msgid "ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。"
+msgstr "Ludado daŭras post fermo de la fenestro. Por eliri, dekstre alklaku la piktogramon en la sciiga areo → „Eliri“."
+
+msgid "ダウンロード"
+msgstr "Elŝuti"
+
+msgid "保存先: {}"
+msgstr "Konservata en: {}"
+
+msgid "アカウントの管理"
+msgstr "Administri kontojn"
+
+msgid "（名前未取得）"
+msgstr "(ankoraŭ sen nomo)"
+
+msgid "使用中"
+msgstr "Uzata"
+
+msgid "切り替え"
+msgstr "Ŝanĝi"
+
+msgid "ログアウト"
+msgstr "Elsaluti"
+
+msgid "削除"
+msgstr "Forigi"
+
+msgid "保存されたアカウントはありません"
+msgstr "Neniuj konservitaj kontoj"
+
+msgid "アカウントを追加"
+msgstr "Aldoni konton"
+
+msgid "ログイン情報（Cookie）はこの PC の設定フォルダにのみ保存され、削除するとファイルも消去されます。"
+msgstr "Ensalutaj datumoj (kuketoj) estas konservataj nur en la agorda dosierujo de ĉi tiu komputilo; forigo de konto forigas la dosieron."
+
+msgid "再生キュー（{} 曲）"
+msgstr "Vico ({} kantoj)"
+
+msgid "重複を削除"
+msgstr "Forigi duoblaĵojn"
+
+msgid "キューをすべて削除"
+msgstr "Malplenigi la vicon"
+
+msgid "終了後に停止"
+msgstr "Halti ĉe la fino"
+
+msgid "キューを繰り返す"
+msgstr "Ripeti la vicon"
+
+msgid "おすすめの曲を再生"
+msgstr "Ludi rekomenditajn kantojn"
+
+msgid "キューは空です"
+msgstr "La vico estas malplena"
+
+msgid "歌詞を読み込み中…"
+msgstr "Ŝargante kantotekston…"
+
+msgid "この曲の歌詞は見つかりませんでした"
+msgstr "Neniu kantoteksto trovita por ĉi tiu kanto"
+
+msgid "提供元: {}"
+msgstr "Fonto: {}"
+
+msgid "コメントを読み込み中…（少し時間がかかります）"
+msgstr "Ŝargante komentojn… (tio daŭras momenton)"
+
+msgid "コメントはありません"
+msgstr "Neniuj komentoj"
+
+msgid "詳細"
+msgstr "Detaloj"
+
+msgid "歌詞"
+msgstr "Kantoteksto"
+
+msgid "次の曲"
+msgstr "Sekvaj"
+
+msgid "コメント"
+msgstr "Komentoj"
+
+msgid "ホーム"
+msgstr "Hejmo"
+
+msgid "検索"
+msgstr "Serĉo"
+
+msgid "まだありません"
+msgstr "Ankoraŭ nenio"
+
+msgid "再生していません"
+msgstr "Nenio ludas"
+
+msgid "ミニプレイヤー"
+msgstr "Miniludilo"
+
+msgid "再生キュー"
+msgstr "Vico"
+
+msgid "アカウント"
+msgstr "Konto"
+
+msgid "YouTube Music アカウントでログインします。"
+msgstr "Ensalutu per via YouTube Music-konto."
+
+msgid "ブラウザでログイン中…"
+msgstr "Ensalutante per la retumilo…"
+
+msgid "ブラウザでログイン"
+msgstr "Ensaluti per la retumilo"
+
+msgid "ログイン用のブラウザウィンドウ（Chrome / Edge）が開きます。いつも通り Google アカウントでログインすると、自動で K-tune に取り込まれます。普段のブラウザのログイン状態には影響しません。"
+msgstr "Retumila fenestro (Chrome / Edge) malfermiĝas por la ensaluto. Ensalutu per via Google-konto kiel kutime, kaj K-tune aŭtomate prenas ĝin. La ensalutoj de via kutima retumilo ne estas tuŝataj."
+
+msgid "ブラウザでのログインをやめる"
+msgstr "Ĉesigi la retumilan ensaluton"
+
+msgid "ほかの方法"
+msgstr "Aliaj manieroj"
+
+msgid "方法1: ブラウザから取り込む"
+msgstr "Maniero 1: Importi el retumilo"
+
+msgid "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。"
+msgstr "Se vi estas ensalutinta al music.youtube.com en retumilo, yt-dlp importas tiun ensaluton. Tio povas malsukcesi por Chrome / Edge pro ilia pli nova ĉifrado. Por aldoni alian konton, unue ŝanĝu al ĝi en la retumilo."
+
+msgid "取り込む"
+msgstr "Importi"
+
+msgid "方法2: Cookie を貼り付け"
+msgstr "Maniero 2: Alglui la kuketon"
+
+msgid "ブラウザで music.youtube.com を開き、開発者ツール (F12) → ネットワーク → 「browse」リクエスト → リクエストヘッダーの cookie の値をコピーして貼り付けます（cookies.txt 形式も可）。"
+msgstr "Malfermu music.youtube.com en retumilo, poste la programistajn ilojn (F12) → Reto → peto „browse“ → kopiu la valoron de la peta kapo cookie kaj algluu ĝin ĉi tie (ankaŭ la formato cookies.txt funkcias)."
+
+msgid "cookie の値を貼り付け"
+msgstr "Algluu la valoron de cookie"
+
+msgid "Cookie でログイン"
+msgstr "Ensaluti per la kuketo"
+
+msgid "キャンセル"
+msgstr "Nuligi"
+
+msgid "次に再生"
+msgstr "Ludi poste"
+
+msgid "再生キューに追加"
+msgstr "Aldoni al la vico"
+
+msgid "曲の情報"
+msgstr "Kantinformoj"
+
+msgid "プレイリストに追加"
+msgstr "Aldoni al ludlisto"
+
+msgid "キューから削除"
+msgstr "Forigi el la vico"
+
+msgid "このプレイリストから削除"
+msgstr "Forigi el ĉi tiu ludlisto"
+
+msgid "再生キューに追加（シャッフル）"
+msgstr "Aldoni al la vico (miksite)"
+
+msgid "並び替え"
+msgstr "Reordigi"
+
+msgid "プレイリストを削除"
+msgstr "Forigi ludliston"
+
+msgid "長さ"
+msgstr "Daŭro"
+
+msgid "閉じる"
+msgstr "Fermi"
+
+msgid "再生キューをすべて削除しますか？"
+msgstr "Ĉu malplenigi la tutan vicon?"
+
+msgid "キューの {} 曲がすべて削除され、再生が停止します。"
+msgstr "Ĉiuj {} kantoj en la vico estos forigitaj kaj ludado haltos."
+
+msgid "すべて削除"
+msgstr "Forigi ĉiujn"
+
+msgid "プレイリストの名前"
+msgstr "Nomo de la ludlisto"
+
+msgid "非公開のプレイリストとして YouTube Music に作成します。"
+msgstr "Kreata en YouTube Music kiel privata ludlisto."
+
+msgid "作成"
+msgstr "Krei"
+
+msgid "プレイリスト「{}」を削除しますか？"
+msgstr "Ĉu forigi la ludliston „{}“?"
+
+msgid "YouTube Music からも削除され、元に戻せません。"
+msgstr "Ĝi estos forigita ankaŭ el YouTube Music kaj ne malfareblas."
+
+msgid "起動中…"
+msgstr "Lanĉante…"
+
+msgid "新しいバージョン {} が公開されています"
+msgstr "Nova versio {} disponeblas"
+
+msgid "現在のバージョン: {}"
+msgstr "Nuna versio: {}"
+
+msgid "K-tune ミニプレイヤー"
+msgstr "K-tune-miniludilo"

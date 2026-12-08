@@ -284,7 +284,7 @@ export global AppState {
     callback open-addons-folder();
     // appearance: 0 system, 1 dark, 2 light
     in-out property <int> theme-mode: 0;
-    // 0 = follow the system, 1 = Japanese, 2 = English.
+    // 0 = follow the system, 1 = Japanese, 2 = English, 3 = Arabic, 4 = Esperanto.
     in-out property <int> language-mode: 0;
     in-out property <[color]> accent-colors;
     in-out property <int> accent-index: 0;
@@ -1102,7 +1102,7 @@ component SettingsPage inherits Rectangle {
                 title: @tr("言語") + " / Language";
                 ComboBox {
                     width: 200px;
-                    model: [@tr("システムの既定"), "日本語", "English"];
+                    model: [@tr("システムの既定"), "日本語", "English", "العربية", "Esperanto"];
                     current-index <=> AppState.language-mode;
                     selected => { AppState.settings-changed(); }
                 }
