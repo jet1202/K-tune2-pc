@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod addons;
 mod auth;
 mod lyrics;
@@ -444,9 +446,9 @@ fn push_sources(ui: &AppWindow) {
             id: p.id.clone().into(),
             name: resolver::source_name(&p.id).into(),
             desc: match p.id.as_str() {
-                "ytm" => "YouTube Music の曲の音源（MV しかない曲は対応する曲を検索）",
-                "mv" => "YouTube の公式 MV などの動画の音声（曲の場合は MV を検索）",
-                _ => "インストールしたアドオン",
+                "ytm" => tr!("YouTube Music の曲の音源（MV しかない曲は対応する曲を検索）", "Audio of the YouTube Music song (for music videos, the matching song is searched)"),
+                "mv" => tr!("YouTube の公式 MV などの動画の音声（曲の場合は MV を検索）", "Audio of the official music video etc. on YouTube (for songs, the music video is searched)"),
+                _ => tr!("インストールしたアドオン", "Installed add-on"),
             }
             .into(),
             enabled: p.enabled,
@@ -483,16 +485,16 @@ fn sources_changed(ui: &AppWindow, kind: i32) {
     schedule_save();
 }
 
-fn detail(label: &str, value: impl Into<String>) -> DetailItem {
-    DetailItem { label: label.into(), value: value.into().into(), header: false }
+fn detail(label: impl Into<String>, value: impl Into<String>) -> DetailItem {
+    DetailItem { label: label.into().into(), value: value.into().into(), header: false }
 }
 
-fn detail_header(label: &str) -> DetailItem {
-    DetailItem { label: label.into(), value: "".into(), header: true }
+fn detail_header(label: impl Into<String>) -> DetailItem {
+    DetailItem { label: label.into().into(), value: "".into(), header: true }
 }
 
-fn on_off(b: bool) -> &'static str {
-    if b { "オン" } else { "オフ" }
+fn on_off(b: bool) -> String {
+    if b { tr!("オン", "On") } else { tr!("オフ", "Off") }
 }
 
 /// Builds the "details" panel of the now playing view.
@@ -506,36 +508,36 @@ fn refresh_details(ui: &AppWindow) {
         let st = s.saved.settings.clone();
         let prop = |name: &str| s.mpv.as_ref().and_then(|m| m.get_property_string(name)).filter(|x| !x.is_empty());
 
-        v.push(detail_header("曲"));
-        v.push(detail("タイトル", t.title.clone()));
-        v.push(detail("アーティスト", t.artist.clone()));
+        v.push(detail_header(tr!("曲", "Song")));
+        v.push(detail(tr!("タイトル", "Title"), t.title.clone()));
+        v.push(detail(tr!("アーティスト", "Artist"), t.artist.clone()));
         if !t.album.is_empty() {
-            v.push(detail("アルバム", t.album.clone()));
+            v.push(detail(tr!("アルバム", "Album"), t.album.clone()));
         }
         if !t.duration.is_empty() {
-            v.push(detail("長さ", t.duration.clone()));
+            v.push(detail(tr!("長さ", "Length"), t.duration.clone()));
         }
         v.push(detail("URL", format!("https://music.youtube.com/watch?v={}", t.video_id)));
         if let Some(n) = s.now {
-            v.push(detail("キュー", format!("{} / {} 曲目", n + 1, s.queue.len())));
+            v.push(detail(tr!("キュー", "Queue"), tr!("{} / {} 曲目", "{} of {}", n + 1, s.queue.len())));
         }
 
-        v.push(detail_header("歌詞"));
+        v.push(detail_header(tr!("歌詞", "Lyrics")));
         let lyrics = match s.lyrics.get(&t.video_id) {
             Some(Some(l)) => l.source.clone(),
-            Some(None) => "見つかりませんでした".into(),
-            None if lyrics_loading => "取得中…".into(),
-            None => "未取得（歌詞タブを開くと取得します）".into(),
+            Some(None) => tr!("見つかりませんでした", "Not found").into(),
+            None if lyrics_loading => tr!("取得中…", "Loading…").into(),
+            None => tr!("未取得（歌詞タブを開くと取得します）", "Not loaded yet (loaded when the Lyrics tab is opened)").into(),
         };
-        v.push(detail("提供元", lyrics));
+        v.push(detail(tr!("提供元", "Source"), lyrics));
         if let Some(Some(l)) = s.lyrics.get(&t.video_id) {
-            v.push(detail("種類", if l.synced { format!("同期歌詞（{} 行）", l.lines.len()) } else { format!("テキストのみ（{} 行）", l.lines.len()) }));
+            v.push(detail(tr!("種類", "Kind"), if l.synced { tr!("同期歌詞（{} 行）", "Synced ({} lines)", l.lines.len()) } else { tr!("テキストのみ（{} 行）", "Plain text ({} lines)", l.lines.len()) }));
         }
         let order: Vec<&str> = s.saved.settings.lyric_sources.iter().filter(|x| x.enabled).map(|x| lyrics::source_name(&x.id)).collect();
-        v.push(detail("検索順", if order.is_empty() { "すべてオフ".to_string() } else { order.join(" → ") }));
+        v.push(detail(tr!("検索順", "Search order"), if order.is_empty() { tr!("すべてオフ", "All off").to_string() } else { order.join(" → ") }));
 
-        v.push(detail_header("ストリーム"));
-        v.push(detail("取得元", cached_stream(s, &t.video_id).map(|x| x.source).filter(|x| !x.is_empty()).unwrap_or_else(|| "—".into())));
+        v.push(detail_header(tr!("ストリーム", "Stream")));
+        v.push(detail(tr!("取得元", "Source"), cached_stream(s, &t.video_id).map(|x| x.source).filter(|x| !x.is_empty()).unwrap_or_else(|| "—".into())));
         let codec = prop("audio-codec-name").unwrap_or_else(|| "—".into());
         let rate = prop("audio-params/samplerate").map(|r| format!(" / {r} Hz")).unwrap_or_default();
         let bitrate = prop("audio-bitrate")
@@ -543,35 +545,35 @@ fn refresh_details(ui: &AppWindow) {
             .filter(|b| *b > 0.0)
             .map(|b| format!(" / {:.0} kbps", b / 1000.0))
             .unwrap_or_default();
-        v.push(detail("形式", format!("{codec}{rate}{bitrate}")));
-        v.push(detail("音質の設定", ["高", "標準", "低"][quality(s) as usize]));
-        v.push(detail("チャンネル", if st.mono { "モノラル" } else { "ステレオ" }));
-        v.push(detail("再生デバイス", if device.is_empty() { "システムの既定".to_string() } else { device }));
+        v.push(detail(tr!("形式", "Format"), format!("{codec}{rate}{bitrate}")));
+        v.push(detail(tr!("音質の設定", "Quality setting"), [tr!("高", "High"), tr!("標準", "Normal"), tr!("低", "Low")][quality(s) as usize].clone()));
+        v.push(detail(tr!("チャンネル", "Channels"), if st.mono { tr!("モノラル", "Mono") } else { tr!("ステレオ", "Stereo") }));
+        v.push(detail(tr!("再生デバイス", "Output device"), if device.is_empty() { tr!("システムの既定", "System default").to_string() } else { device }));
 
-        v.push(detail_header("音量の正規化（曲ごとの音量をそろえる）"));
-        v.push(detail("状態", on_off(st.normalize)));
+        v.push(detail_header(tr!("音量の正規化（曲ごとの音量をそろえる）", "Normalisation (same volume for every song)")));
+        v.push(detail(tr!("状態", "State"), on_off(st.normalize)));
         match s.loudness.get(&t.video_id) {
             Some(Some(db)) => {
-                v.push(detail("曲のラウドネス", format!("基準より {db:+.1} dB")));
+                v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("基準より {db:+.1} dB", "{db:+.1} dB from the reference")));
                 let gain = if st.normalize { (-db).clamp(-15.0, 6.0) } else { 0.0 };
-                v.push(detail("適用中の補正", format!("{gain:+.1} dB")));
+                v.push(detail(tr!("適用中の補正", "Applied gain"), format!("{gain:+.1} dB")));
             }
-            Some(None) => v.push(detail("曲のラウドネス", "取得できませんでした（ログイン時のみ取得できます）")),
-            None if s.loudness_req.contains(&t.video_id) => v.push(detail("曲のラウドネス", "取得中…")),
-            None => v.push(detail("曲のラウドネス", if st.normalize { "未取得（ログインが必要です）" } else { "—" })),
+            Some(None) => v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("取得できませんでした（ログイン時のみ取得できます）", "Not available (only while logged in)"))),
+            None if s.loudness_req.contains(&t.video_id) => v.push(detail(tr!("曲のラウドネス", "Song loudness"), tr!("取得中…", "Loading…"))),
+            None => v.push(detail(tr!("曲のラウドネス", "Song loudness"), if st.normalize { tr!("未取得（ログインが必要です）", "Not loaded (needs a login)") } else { "—".into() })),
         }
 
-        v.push(detail_header("音量の一定化（曲の中の音量をそろえる）"));
-        v.push(detail("状態", on_off(st.level)));
+        v.push(detail_header(tr!("音量の一定化（曲の中の音量をそろえる）", "Volume levelling (even volume within a song)")));
+        v.push(detail(tr!("状態", "State"), on_off(st.level)));
         if st.level {
             let (f, g, m) = level_params(st.level_strength);
-            v.push(detail("強さ", format!("{:.0}%", st.level_strength)));
-            v.push(detail("平滑化の幅", format!("約 {:.2} 秒", (f * g) as f32 / 1000.0)));
-            v.push(detail("目標の音量", "RMS -14 dBFS（ピーク -0.4 dBFS まで）"));
-            v.push(detail("最大の増幅", format!("+{:.1} dB", 20.0 * m.log10())));
+            v.push(detail(tr!("強さ", "Strength"), format!("{:.0}%", st.level_strength)));
+            v.push(detail(tr!("平滑化の幅", "Smoothing window"), tr!("約 {:.2} 秒", "about {:.2} s", (f * g) as f32 / 1000.0)));
+            v.push(detail(tr!("目標の音量", "Target level"), tr!("RMS -14 dBFS（ピーク -0.4 dBFS まで）", "RMS -14 dBFS (peaks up to -0.4 dBFS)")));
+            v.push(detail(tr!("最大の増幅", "Maximum gain"), format!("+{:.1} dB", 20.0 * m.log10())));
         }
 
-        v.push(detail_header("その他の音声処理"));
+        v.push(detail_header(tr!("その他の音声処理", "Other audio processing")));
         let eq = if st.eq_enabled {
             let bands: Vec<String> = EQ_BANDS
                 .iter()
@@ -579,14 +581,14 @@ fn refresh_details(ui: &AppWindow) {
                 .filter(|(_, g)| g.abs() >= 0.5)
                 .map(|(f, g)| if *f >= 1000 { format!("{}k {g:+.0}", f / 1000) } else { format!("{f} {g:+.0}") })
                 .collect();
-            if bands.is_empty() { "オン（すべて 0 dB）".to_string() } else { format!("オン（{}）", bands.join(", ")) }
+            if bands.is_empty() { tr!("オン（すべて 0 dB）", "On (all 0 dB)").to_string() } else { tr!("オン（{}）", "On ({})", bands.join(", ")) }
         } else {
-            "オフ".into()
+            tr!("オフ", "Off").into()
         };
-        v.push(detail("イコライザー", eq));
-        v.push(detail("リミッター", if st.normalize || st.eq_enabled || st.level { "オン（クリップ防止）" } else { "オフ" }));
-        v.push(detail("1 曲リピート", on_off(st.repeat_one)));
-        v.push(detail("キュー終了後", ["停止する", "キューを繰り返す", "おすすめの曲を再生"][st.end_action.clamp(0, 2) as usize]));
+        v.push(detail(tr!("イコライザー", "Equalizer"), eq));
+        v.push(detail(tr!("リミッター", "Limiter"), if st.normalize || st.eq_enabled || st.level { tr!("オン（クリップ防止）", "On (prevents clipping)") } else { tr!("オフ", "Off") }));
+        v.push(detail(tr!("1 曲リピート", "Repeat one"), on_off(st.repeat_one)));
+        v.push(detail(tr!("キュー終了後", "After the queue"), [tr!("停止する", "Stop"), tr!("キューを繰り返す", "Repeat the queue"), tr!("おすすめの曲を再生", "Play recommended songs")][st.end_action.clamp(0, 2) as usize].clone()));
         v
     });
     g.set_details(ModelRc::from(Rc::new(VecModel::from(rows))));
@@ -600,7 +602,7 @@ fn refresh_devices(ui: &AppWindow) {
     let mut labels: Vec<SharedString> = Vec::new();
     for d in v.as_array().into_iter().flatten() {
         let name = d["name"].as_str().unwrap_or_default().to_string();
-        let label = if name == "auto" { "システムの既定".to_string() } else { d["description"].as_str().unwrap_or(&name).to_string() };
+        let label = if name == "auto" { tr!("システムの既定", "System default").to_string() } else { d["description"].as_str().unwrap_or(&name).to_string() };
         names.push(name);
         labels.push(label.into());
     }
@@ -631,6 +633,7 @@ fn set_device(ui: &AppWindow, i: usize) {
 
 fn read_settings(ui: &AppWindow) {
     let g = ui.global::<AppState>();
+    let mut lang_changed = false;
     with(|s| {
         let st = &mut s.saved.settings;
         st.normalize = g.get_normalize();
@@ -643,6 +646,9 @@ fn read_settings(ui: &AppWindow) {
         st.discord = g.get_discord();
         st.close_to_tray = g.get_close_to_tray();
         st.theme = g.get_theme_mode().clamp(0, 2);
+        let language = g.get_language_mode().clamp(0, 2);
+        lang_changed = st.language != language;
+        st.language = language;
         st.check_updates = g.get_check_updates();
         if st.prefer_synced != g.get_prefer_synced() {
             st.prefer_synced = g.get_prefer_synced();
@@ -653,14 +659,36 @@ fn read_settings(ui: &AppWindow) {
         request_loudness(s, cur);
         apply_audio(s)
     })
-    .map_err(|e| show_toast(ui, format!("音声フィルターを適用できませんでした: {e}")))
+    .map_err(|e| show_toast(ui, tr!("音声フィルターを適用できませんでした: {e}", "Could not apply the audio filters: {e}")))
     .ok();
     cached_system_dark(true);
     apply_theme(ui);
     if !g.get_check_updates() {
         g.set_update_shown(false);
     }
+    if lang_changed {
+        set_language(ui);
+    }
     schedule_save();
+}
+
+/// The language setting changed: switch the UI and redo the texts built in Rust.
+fn set_language(ui: &AppWindow) {
+    i18n::apply(with(|s| s.saved.settings.language));
+    push_sources(ui);
+    refresh_devices(ui);
+    refresh_details(ui);
+    #[cfg(windows)]
+    TRAY.with(|t| {
+        if let Some(t) = &*t.borrow() {
+            t.retranslate();
+        }
+    });
+    // Shelf titles, playlist names etc. come from YouTube in the request language.
+    let g = ui.global::<AppState>();
+    if g.get_logged_in() {
+        g.invoke_refresh();
+    }
 }
 
 // ------------------------------------------------------------------ theme
@@ -801,6 +829,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_close_to_tray(st.close_to_tray);
     g.set_prefer_synced(st.prefer_synced);
     g.set_check_updates(st.check_updates);
+    g.set_language_mode(st.language.clamp(0, 2));
     g.set_app_version(update::CURRENT.into());
     apply_theme(ui);
     g.set_is_windows(cfg!(windows));
@@ -910,7 +939,7 @@ fn maybe_autoplay(s: &mut State) {
 fn start(s: &mut State, idx: usize) -> Result<(), String> {
     let Some(q) = s.queue.get(idx) else { return Ok(()) };
     let (uid, vid) = (q.uid, q.track.video_id.clone());
-    let mpv = s.mpv.clone().ok_or("libmpv を読み込めていないため再生できません")?;
+    let mpv = s.mpv.clone().ok_or(tr!("libmpv を読み込めていないため再生できません", "Cannot play because libmpv could not be loaded"))?;
     s.now = Some(idx);
     s.radio_wait = false;
     match cached_stream(s, &vid) {
@@ -1067,8 +1096,8 @@ fn enqueue(ui: &AppWindow, tracks: Vec<Track>, next: bool) {
         s.queue.splice(at..at, items);
     });
     queue_changed(ui);
-    let what = if n == 1 { format!("「{first}」") } else { format!("{n} 曲") };
-    show_toast(ui, if next { format!("{what}を次に再生します") } else { format!("{what}を再生キューに追加しました") });
+    let what = if n == 1 { format!("「{first}」") } else { tr!("{n} 曲", "{n} songs") };
+    show_toast(ui, if next { tr!("{what}を次に再生します", "{what} will play next") } else { tr!("{what}を再生キューに追加しました", "Added {what} to the queue") });
 }
 
 fn stop_playback(ui: &AppWindow) {
@@ -1170,9 +1199,9 @@ fn queue_dedupe(ui: &AppWindow) {
     });
     if removed > 0 {
         queue_changed(ui);
-        show_toast(ui, format!("重複していた {removed} 曲を削除しました"));
+        show_toast(ui, tr!("重複していた {removed} 曲を削除しました", "Removed {removed} duplicate songs"));
     } else {
-        show_toast(ui, "重複している曲はありません");
+        show_toast(ui, tr!("重複している曲はありません", "No duplicate songs"));
     }
 }
 
@@ -1601,10 +1630,10 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 return;
             }
             let title = if page.title.is_empty() { g.get_pl_title().to_string() } else { page.title.clone() };
-            let count = format!("{} 曲", page.tracks.len());
+            let count = tr!("{} 曲", "{} songs", page.tracks.len());
             let subtitle = if page.subtitle.is_empty() {
                 count
-            } else if page.subtitle.contains(" 曲") {
+            } else if page.subtitle.contains(" 曲") || page.subtitle.contains(" song") {
                 page.subtitle.clone()
             } else {
                 format!("{} · {count}", page.subtitle)
@@ -1644,7 +1673,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         UiMsg::PageError { req, msg } => {
             if with(|s| s.page_req == req) {
                 g.set_tracks_loading(false);
-                show_toast(ui, format!("読み込みに失敗しました: {msg}"));
+                show_toast(ui, tr!("読み込みに失敗しました: {msg}", "Could not load: {msg}"));
             }
         }
         UiMsg::Results { req, tracks } => {
@@ -1814,7 +1843,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                     }
                     Err(e) if waiting_idx.is_some() => {
                         s.waiting = None;
-                        Err(format!("再生できませんでした: {e}"))
+                        Err(tr!("再生できませんでした: {e}", "Could not play: {e}"))
                     }
                     Err(_) => Ok(()), // failed prefetch: retried when the song is reached
                 }
@@ -1847,7 +1876,7 @@ fn show_comments(ui: &AppWindow, result: &Result<Vec<Comment>, String>) {
         }
         Err(e) => {
             g.set_comments(ModelRc::default());
-            g.set_comments_error(format!("コメントを取得できませんでした: {e}").into());
+            g.set_comments_error(tr!("コメントを取得できませんでした: {e}", "Could not load the comments: {e}").into());
         }
     }
 }
@@ -1950,7 +1979,7 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
                 jump(ui, now);
             } else {
                 if reason == 4 {
-                    show_toast(ui, "再生できなかったため次の曲へ進みます");
+                    show_toast(ui, tr!("再生できなかったため次の曲へ進みます", "Could not play this song; skipping to the next one"));
                 }
                 play_next(ui);
             }
@@ -2013,7 +2042,7 @@ fn spawn_mpv_events(m: Arc<Mpv>, post: Poster) -> std::thread::JoinHandle<()> {
                     Event::EndFile { reason } => MpvMsg::EndFile(reason),
                     // Report broken audio filter chains (settings) to the user.
                     Event::Log { prefix, text } if prefix == "cplayer" && text.contains("filter") => {
-                        post(UiMsg::Toast("音声フィルターを初期化できませんでした（設定を確認してください）".into()));
+                        post(UiMsg::Toast(tr!("音声フィルターを初期化できませんでした（設定を確認してください）", "Could not set up the audio filters (check the settings)").into()));
                         continue;
                     }
                     Event::Property { id, value } => match (id, value) {
@@ -2211,6 +2240,7 @@ fn main() {
     worker::spawn(api_rx, post.clone());
 
     let saved = Saved::load();
+    i18n::apply(saved.settings.language);
     if let Some(m) = &mpv {
         let _ = m.set_property_f64("volume", saved.settings.volume as f64);
         if saved.settings.device != "auto" && !saved.settings.device.is_empty() {

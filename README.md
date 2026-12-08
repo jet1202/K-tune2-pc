@@ -12,6 +12,7 @@
   - 詳細：曲の情報、歌詞の提供元、ストリームの形式（コーデック・ビットレート）、音量の正規化（曲のラウドネスと補正量）、一定化の強さ、イコライザーなど
 - 再生キュー：ドラッグで並び替え、削除、重複の削除、シャッフル、すべて削除（確認あり）、1 曲リピート、キュー終了後の動作（停止／キューを繰り返す／おすすめの曲を続けて再生）。自動で追加されたおすすめの曲は仕切りの下に表示
 - 設定（右上のアカウントボタン → 設定）
+  - 言語：日本語／English（既定は Windows・Linux の表示言語に従う）。切り替えるとその場で反映され、ホームのおすすめなど YouTube から取得する文言もその言語になります
   - 曲ごとの音量をそろえる（ノーマライズ。YouTube Music のラウドネス値を使うため、ログイン時のみ）
   - 曲の中の音量を一定にする（強さをスライダーで調整）
   - 音質（高／標準／低）、モノラル再生、再生デバイス、10 バンドのイコライザー
@@ -101,7 +102,9 @@ src/lyrics.rs    歌詞の取得（LRCLIB / YouTube Music / lrc.red / KuGou）�
 src/addons.rs    曲の取得元アドオンの読み込みと実行
 src/presence.rs  Discord Rich Presence（ローカル IPC、専用スレッド）
 src/tray.rs      Windows の通知領域アイコン
-ui/app.slint     UI（横長／縦長の 2 レイアウト、ミニプレイヤー）
+ui/app.slint     UI（横長／縦長の 2 レイアウト、ミニプレイヤー）。文言は日本語で書き、@tr() で翻訳
+translations/    UI の英訳（translations/en/LC_MESSAGES/k-tune.po。ビルド時に埋め込み）
+src/i18n.rs      言語の設定と、Rust 側の文言用 tr!("日本語", "English") マクロ
 assets/          アイコン（icon.svg から icon.png / icon.ico / tray.png を生成）
 ```
 
@@ -118,7 +121,7 @@ $env:KTUNE_DEMO=1; cargo run    # デバッグビルド限定：ログインを�
 
 ## ダウンロード（Windows）
 
-[Releases](https://github.com/jet1202/K-tune2-pc/releases) から `K-tune-<version>-windows-x64.zip` を取得して展開し、`k-tune.exe` を実行します。
+[Releases](https://github.com/virtual-ict-lab/K-tune2-pc/releases) から `K-tune-<version>-windows-x64.zip` を取得して展開し、`k-tune.exe` を実行します。
 libmpv と yt-dlp は同梱しています。Deno だけは別途インストールしてください（`winget install DenoLand.Deno`）。
 
 ## ライセンス

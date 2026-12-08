@@ -1,0 +1,378 @@
+# English translation of the K-tune UI (the UI is written in Japanese).
+# Generated from the @tr() strings in ui/app.slint.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+msgid "システムの既定"
+msgstr "System default"
+
+msgid "おすすめの曲"
+msgstr "Recommended"
+
+msgid "読み込み中…"
+msgstr "Loading…"
+
+msgid "最近再生したプレイリスト"
+msgstr "Recently played playlists"
+
+msgid "表示できるおすすめがありません"
+msgstr "No recommendations to show"
+
+msgid "曲を検索"
+msgstr "Search songs"
+
+msgid "曲名やアーティスト名で検索できます"
+msgstr "Search by song title or artist name"
+
+msgid "見つかりませんでした"
+msgstr "Nothing found"
+
+msgid "ライブラリ"
+msgstr "Library"
+
+msgid "プレイリストがありません"
+msgstr "No playlists"
+
+msgid "再生"
+msgstr "Play"
+
+msgid "シャッフル"
+msgstr "Shuffle"
+
+msgid "曲がありません"
+msgstr "No songs"
+
+msgid "優先度を上げる"
+msgstr "Move up"
+
+msgid "優先度を下げる"
+msgstr "Move down"
+
+msgid "設定"
+msgstr "Settings"
+
+msgid "外観"
+msgstr "Appearance"
+
+msgid "言語"
+msgstr "言語"
+
+msgid "テーマ"
+msgstr "Theme"
+
+msgid "ダーク"
+msgstr "Dark"
+
+msgid "ライト"
+msgstr "Light"
+
+msgid "アクセントカラー"
+msgstr "Accent colour"
+
+msgid "ボタンや見出しなど、強調する部分の色です。"
+msgstr "The colour of buttons, headings and other highlighted parts."
+
+msgid "シークバーの色"
+msgstr "Seek bar colour"
+
+msgid "左から「アクセントカラーと同じ」「白（ライトテーマでは黒）」、その後は各色です。"
+msgstr "From the left: \"same as the accent colour\", \"white (black in the light theme)\", then each colour."
+
+msgid "音量"
+msgstr "Volume"
+
+msgid "曲ごとの音量をそろえる（ノーマライズ）"
+msgstr "Same volume for every song (normalisation)"
+
+msgid "曲ごとの音量差をなくし、どの曲も同じ大きさで再生します。YouTube Music の曲ごとのラウドネス値を使うため、ログイン時のみ有効です。"
+msgstr "Removes volume differences between songs so every song plays equally loud. Uses YouTube Music's per-song loudness, so it only works while logged in."
+
+msgid "曲の中の音量を一定にする"
+msgstr "Even out the volume within a song"
+
+msgid "小さい音を持ち上げ、大きい音を抑えます（YouTube の「一定音量」に相当）。"
+msgstr "Raises quiet parts and lowers loud parts (like YouTube's \"Stable volume\")."
+
+msgid "一定化の強さ"
+msgstr "Strength"
+
+msgid "音質・出力"
+msgstr "Quality & output"
+
+msgid "音質"
+msgstr "Audio quality"
+
+msgid "次に読み込む曲から反映されます。"
+msgstr "Applies from the next song that is loaded."
+
+msgid "高音質"
+msgstr "High"
+
+msgid "標準"
+msgstr "Normal"
+
+msgid "低音質（通信量を節約）"
+msgstr "Low (saves data)"
+
+msgid "モノラル再生"
+msgstr "Mono"
+
+msgid "左右のチャンネルを 1 つにまとめます。"
+msgstr "Mixes the left and right channels into one."
+
+msgid "再生デバイス"
+msgstr "Output device"
+
+msgid "曲の取得元"
+msgstr "Song sources"
+
+msgid "上から順に試し、最初に取得できた音源を再生します。オフにした取得元は使いません。"
+msgstr "Tried from the top; the first source that works is played. Sources that are turned off are not used."
+
+msgid "アドオン：設定フォルダの addons に JSON を置くと追加されます（書式は README を参照）。"
+msgstr "Add-ons: put a JSON file into the addons folder of the settings folder to add one (see the README for the format)."
+
+msgid "フォルダを開く"
+msgstr "Open folder"
+
+msgid "歌詞の取得元"
+msgstr "Lyrics sources"
+
+msgid "上から順に探し、最初に見つかった歌詞を表示します。時間情報のある歌詞（同期歌詞）は再生位置に合わせて表示します。"
+msgstr "Searched from the top; the first lyrics found are shown. Lyrics with timing (synced lyrics) follow the playback position."
+
+msgid "同期歌詞を優先する"
+msgstr "Prefer synced lyrics"
+
+msgid "上位の取得元に時間情報のない歌詞しかないとき、下位の取得元の同期歌詞を使います（見つかるまではテキストの歌詞を表示します）。"
+msgstr "When a higher source only has lyrics without timing, synced lyrics from a lower source are used (the plain lyrics are shown until they are found)."
+
+msgid "イコライザー"
+msgstr "Equalizer"
+
+msgid "リセット"
+msgstr "Reset"
+
+msgid "アプリ"
+msgstr "App"
+
+msgid "Discord に再生中の曲を表示"
+msgstr "Show the current song on Discord"
+
+msgid "Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。"
+msgstr "Shows the song title, artist and cover in your Discord activity (while Discord is running)."
+
+msgid "新しいバージョンを確認する"
+msgstr "Check for new versions"
+
+msgid "起動時に GitHub のリリースを確認し、新しいバージョンがあればお知らせします。現在のバージョン: {}"
+msgstr "Checks the GitHub releases at startup and tells you when there is a new version. Current version: {}"
+
+msgid "（{} が公開されています）"
+msgstr " ({} is available)"
+
+msgid "ダウンロードページ"
+msgstr "Download page"
+
+msgid "× で閉じたときにトレイに格納する"
+msgstr "Keep running in the tray when closed with ×"
+
+msgid "ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。"
+msgstr "Playback continues after the window is closed. To quit, right-click the icon in the notification area → \"Quit\"."
+
+msgid "ダウンロード"
+msgstr "Download"
+
+msgid "保存先: {}"
+msgstr "Saved to: {}"
+
+msgid "アカウントの管理"
+msgstr "Manage accounts"
+
+msgid "（名前未取得）"
+msgstr "(no name yet)"
+
+msgid "使用中"
+msgstr "In use"
+
+msgid "切り替え"
+msgstr "Switch"
+
+msgid "ログアウト"
+msgstr "Log out"
+
+msgid "削除"
+msgstr "Remove"
+
+msgid "保存されたアカウントはありません"
+msgstr "No saved accounts"
+
+msgid "アカウントを追加"
+msgstr "Add account"
+
+msgid "ログイン情報（Cookie）はこの PC の設定フォルダにのみ保存され、削除するとファイルも消去されます。"
+msgstr "Login data (cookies) is only stored in the settings folder on this PC; removing an account deletes the file."
+
+msgid "再生キュー（{} 曲）"
+msgstr "Queue ({} songs)"
+
+msgid "重複を削除"
+msgstr "Remove duplicates"
+
+msgid "キューをすべて削除"
+msgstr "Clear the queue"
+
+msgid "終了後に停止"
+msgstr "Stop at the end"
+
+msgid "キューを繰り返す"
+msgstr "Repeat the queue"
+
+msgid "おすすめの曲を再生"
+msgstr "Play recommended songs"
+
+msgid "キューは空です"
+msgstr "The queue is empty"
+
+msgid "歌詞を読み込み中…"
+msgstr "Loading lyrics…"
+
+msgid "この曲の歌詞は見つかりませんでした"
+msgstr "No lyrics found for this song"
+
+msgid "提供元: {}"
+msgstr "Source: {}"
+
+msgid "コメントを読み込み中…（少し時間がかかります）"
+msgstr "Loading comments… (this takes a moment)"
+
+msgid "コメントはありません"
+msgstr "No comments"
+
+msgid "詳細"
+msgstr "Details"
+
+msgid "歌詞"
+msgstr "Lyrics"
+
+msgid "次の曲"
+msgstr "Up next"
+
+msgid "コメント"
+msgstr "Comments"
+
+msgid "ホーム"
+msgstr "Home"
+
+msgid "検索"
+msgstr "Search"
+
+msgid "まだありません"
+msgstr "None yet"
+
+msgid "再生していません"
+msgstr "Not playing"
+
+msgid "ミニプレイヤー"
+msgstr "Mini player"
+
+msgid "再生キュー"
+msgstr "Queue"
+
+msgid "アカウント"
+msgstr "Account"
+
+msgid "YouTube Music アカウントでログインします。"
+msgstr "Log in with your YouTube Music account."
+
+msgid "ブラウザでログイン中…"
+msgstr "Logging in with the browser…"
+
+msgid "ブラウザでログイン"
+msgstr "Log in with the browser"
+
+msgid "ログイン用のブラウザウィンドウ（Chrome / Edge）が開きます。いつも通り Google アカウントでログインすると、自動で K-tune に取り込まれます。普段のブラウザのログイン状態には影響しません。"
+msgstr "A browser window (Chrome / Edge) opens for the login. Log in with your Google account as usual and K-tune picks it up automatically. Your normal browser's logins are not affected."
+
+msgid "ブラウザでのログインをやめる"
+msgstr "Stop the browser login"
+
+msgid "ほかの方法"
+msgstr "Other ways"
+
+msgid "方法1: ブラウザから取り込む"
+msgstr "Option 1: Import from a browser"
+
+msgid "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。"
+msgstr "If you are logged in to music.youtube.com in a browser, yt-dlp imports that login. This may fail for Chrome / Edge because of their newer encryption. To add another account, switch to it in the browser first."
+
+msgid "取り込む"
+msgstr "Import"
+
+msgid "方法2: Cookie を貼り付け"
+msgstr "Option 2: Paste the cookie"
+
+msgid "ブラウザで music.youtube.com を開き、開発者ツール (F12) → ネットワーク → 「browse」リクエスト → リクエストヘッダーの cookie の値をコピーして貼り付けます（cookies.txt 形式も可）。"
+msgstr "Open music.youtube.com in a browser, then developer tools (F12) → Network → a \"browse\" request → copy the value of the cookie request header and paste it here (cookies.txt format also works)."
+
+msgid "cookie の値を貼り付け"
+msgstr "Paste the cookie value"
+
+msgid "Cookie でログイン"
+msgstr "Log in with the cookie"
+
+msgid "キャンセル"
+msgstr "Cancel"
+
+msgid "次に再生"
+msgstr "Play next"
+
+msgid "再生キューに追加"
+msgstr "Add to queue"
+
+msgid "曲の情報"
+msgstr "Song info"
+
+msgid "キューから削除"
+msgstr "Remove from queue"
+
+msgid "再生キューに追加（シャッフル）"
+msgstr "Add to queue (shuffled)"
+
+msgid "タイトル"
+msgstr "Title"
+
+msgid "アーティスト"
+msgstr "Artist"
+
+msgid "アルバム"
+msgstr "Album"
+
+msgid "長さ"
+msgstr "Length"
+
+msgid "閉じる"
+msgstr "Close"
+
+msgid "再生キューをすべて削除しますか？"
+msgstr "Clear the whole queue?"
+
+msgid "キューの {} 曲がすべて削除され、再生が停止します。"
+msgstr "All {} songs in the queue are removed and playback stops."
+
+msgid "すべて削除"
+msgstr "Clear all"
+
+msgid "起動中…"
+msgstr "Starting…"
+
+msgid "新しいバージョン {} が公開されています"
+msgstr "New version {} is available"
+
+msgid "現在のバージョン: {}"
+msgstr "Current version: {}"
+
+msgid "K-tune ミニプレイヤー"
+msgstr "K-tune mini player"

@@ -118,7 +118,7 @@ impl Browser {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let child = cmd.spawn().map_err(|e| format!("ブラウザを起動できません: {e}"))?;
+        let child = cmd.spawn().map_err(|e| tr!("ブラウザを起動できません: {e}", "Cannot start the browser: {e}"))?;
         Ok(Browser { child, ws: None, next_id: 0 })
     }
 
@@ -173,14 +173,14 @@ impl Browser {
                 }
             }
             if self.exited() || t.elapsed() > Duration::from_secs(30) {
-                return Err("ブラウザと接続できませんでした。".into());
+                return Err(tr!("ブラウザと接続できませんでした。", "Could not connect to the browser.").into());
             }
             std::thread::sleep(Duration::from_millis(200));
         };
-        let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
+        let tcp = TcpStream::connect(format!("127.0.0.1:{port}")).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}"))?;
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
         let url = format!("ws://127.0.0.1:{port}{path}");
-        let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| format!("ブラウザと接続できませんでした: {e}"))?;
+        let (ws, _) = tungstenite::client(url.as_str(), tcp).map_err(|e| tr!("ブラウザと接続できませんでした: {e}", "Could not connect to the browser: {e}"))?;
         self.ws = Some(ws);
         Ok(())
     }
@@ -297,7 +297,7 @@ fn to_jar(cookies: &Value) -> CookieJar {
 /// `status` receives progress messages for the login screen.
 pub fn login(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("ブラウザでのログインはすでに進行中です。".into());
+        return Err(tr!("ブラウザでのログインはすでに進行中です。", "A browser login is already in progress.").into());
     }
     CANCEL.store(false, Ordering::SeqCst);
     let r = run(status, SIGN_IN);
@@ -307,7 +307,7 @@ pub fn login(status: &dyn Fn(&str)) -> Result<CookieJar, String> {
 
 fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
     let exe = find_browser().ok_or(
-        "Chrome / Edge / Brave が見つかりませんでした。下の「ほかの方法」でログインしてください。",
+        tr!("Chrome / Edge / Brave が見つかりませんでした。下の「ほかの方法」でログインしてください。", "Chrome / Edge / Brave was not found. Please use one of the \"Other ways\" below."),
     )?;
     let profile = Profile(profile_dir());
     remove_profile(&profile.0);
@@ -315,7 +315,7 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
 
     // 1. A plain browser window for the user to sign in.
     let mut b = Browser::launch(&exe, &profile.0, &["--new-window", start_url])?;
-    status("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。");
+    status(&tr!("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。", "Log in with your Google account in the browser that opened. The login is picked up automatically once YouTube Music appears (if it is not, close the browser after logging in)."));
     let t = Instant::now();
     #[cfg(windows)]
     let mut no_window_since: Option<Instant> = None;
@@ -332,15 +332,15 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
             // The browser restarted as a process we do not know: wait for the user to close it.
             if !relaunched {
                 relaunched = true;
-                status("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。");
+                status(&tr!("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。", "Log in with your Google account in the browser that opened, and close the browser once YouTube Music appears. The login is picked up when it closes."));
             }
             if t.elapsed() > GIVE_UP {
-                return Err("時間切れのため、ログインを中止しました。".into());
+                return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.").into());
             }
             continue;
         }
         if t.elapsed() > GIVE_UP {
-            return Err("時間切れのため、ログインを中止しました。".into());
+            return Err(tr!("時間切れのため、ログインを中止しました。", "The login timed out.").into());
         }
         #[cfg(windows)]
         {
@@ -364,13 +364,13 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
             }
         }
     }
-    status("ログイン情報を取り込み中…");
+    status(&tr!("ログイン情報を取り込み中…", "Importing the login…"));
     b.close();
     drop(b);
     let t = Instant::now();
     while profile_in_use(&profile.0) {
         if t.elapsed() > Duration::from_secs(20) {
-            return Err("ログイン用のブラウザが閉じられませんでした。ブラウザを閉じてから、もう一度試してください。".into());
+            return Err(tr!("ログイン用のブラウザが閉じられませんでした。ブラウザを閉じてから、もう一度試してください。", "The login browser could not be closed. Close it and try again.").into());
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -382,13 +382,13 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
         &["--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "about:blank"],
     )?;
     b.connect(&profile.0)?;
-    let cookies = b.call("Storage.getCookies").map_err(|e| format!("ログイン情報を読み取れませんでした: {e}"))?;
+    let cookies = b.call("Storage.getCookies").map_err(|e| tr!("ログイン情報を読み取れませんでした: {e}", "Could not read the login: {e}"))?;
     b.close();
     let jar = to_jar(&cookies["cookies"]);
     #[cfg(test)]
     println!("youtube cookies read: {:?}", jar.cookies.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
     if jar.sapisid().is_none() {
-        return Err("ログイン情報が見つかりませんでした。ブラウザで YouTube Music の画面が表示されるまでログインを進めてください。".into());
+        return Err(tr!("ログイン情報が見つかりませんでした。ブラウザで YouTube Music の画面が表示されるまでログインを進めてください。", "No login found. Continue the login in the browser until YouTube Music appears.").into());
     }
     Ok(jar)
 }

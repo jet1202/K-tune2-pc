@@ -55,6 +55,8 @@ pub struct Settings {
     pub prefer_synced: bool,
     /// 0 = follow the system, 1 = dark, 2 = light.
     pub theme: i32,
+    /// 0 = follow the system, 1 = Japanese, 2 = English.
+    pub language: i32,
     /// Accent colour, "#rrggbb".
     pub accent: String,
     /// Seek bar colour: "" = the accent colour, "text" = white (dark) / black (light), or "#rrggbb".
@@ -126,6 +128,7 @@ impl Default for Settings {
             lyric_sources: default_lyric_sources(),
             prefer_synced: true,
             theme: 0,
+            language: 0,
             accent: ACCENTS[0].into(),
             seek: String::new(),
             check_updates: true,

@@ -96,13 +96,13 @@ pub fn resolve(addon: &Addon, req: &Request) -> Result<(String, Option<String>),
         cmd.current_dir(dir);
     }
     hide_console(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("起動できません: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| tr!("起動できません: {e}", "Cannot start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(body.to_string().as_bytes());
         let _ = stdin.write_all(b"\n");
     }
     // Read stdout on another thread so a chatty add-on can't block on a full pipe.
-    let mut stdout = child.stdout.take().ok_or("stdout がありません")?;
+    let mut stdout = child.stdout.take().ok_or(tr!("stdout がありません", "No stdout"))?;
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = stdout.by_ref().take(1 << 20).read_to_string(&mut s);
@@ -115,18 +115,18 @@ pub fn resolve(addon: &Addon, req: &Request) -> Result<(String, Option<String>),
             Ok(None) if start.elapsed() > TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("時間切れ（30 秒）".into());
+                return Err(tr!("時間切れ（30 秒）", "Timed out (30 s)").into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(e.to_string()),
         }
     }
     let out = reader.join().unwrap_or_default();
-    let line = out.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or("応答がありません")?;
-    let v: Value = serde_json::from_str(line).map_err(|e| format!("応答を解析できません: {e}"))?;
+    let line = out.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or(tr!("応答がありません", "No response"))?;
+    let v: Value = serde_json::from_str(line).map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}"))?;
     if let Some(e) = v["error"].as_str() {
         return Err(e.to_string());
     }
-    let url = v["url"].as_str().filter(|u| !u.is_empty()).ok_or("URL が返されませんでした")?;
+    let url = v["url"].as_str().filter(|u| !u.is_empty()).ok_or(tr!("URL が返されませんでした", "No URL was returned"))?;
     Ok((url.to_string(), v["userAgent"].as_str().map(String::from)))
 }

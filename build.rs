@@ -1,5 +1,11 @@
 fn main() {
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    // The UI is written in Japanese; translations/<lang>/LC_MESSAGES/k-tune.po are bundled.
+    println!("cargo:rerun-if-changed=translations");
+    let config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent".into())
+        .with_bundled_translations("translations")
+        // Plain msgids (no per-component msgctxt), so one entry serves every component.
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint build failed");
 
     // Executable icon (Explorer, taskbar before the window sets its own).

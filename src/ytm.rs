@@ -100,7 +100,7 @@ enum Cont {
 impl Client {
     pub fn new(jar: &CookieJar) -> Result<Self, String> {
         let sapisid = jar.sapisid().ok_or(
-            "Cookie に SAPISID（__Secure-3PAPISID）がありません。music.youtube.com にログインした状態のブラウザから取得してください。",
+            tr!("Cookie に SAPISID（__Secure-3PAPISID）がありません。music.youtube.com にログインした状態のブラウザから取得してください。", "The cookie has no SAPISID (__Secure-3PAPISID). Copy it from a browser that is logged in to music.youtube.com."),
         )?;
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
@@ -124,7 +124,7 @@ impl Client {
             .post(&url)
             .set("Content-Type", "application/json")
             .set("Accept", "*/*")
-            .set("Accept-Language", "ja,en;q=0.8")
+            .set("Accept-Language", crate::i18n::accept_language())
             .set("Origin", ORIGIN)
             .set("X-Origin", ORIGIN)
             .set("Referer", "https://music.youtube.com/");
@@ -136,15 +136,15 @@ impl Client {
         }
         let res = req.send_json(body);
         match res {
-            Ok(r) => r.into_json::<Value>().map_err(|e| format!("応答を解析できません: {e}")),
+            Ok(r) => r.into_json::<Value>().map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}")),
             Err(ureq::Error::Status(401 | 403, _)) => {
-                Err("認証に失敗しました。Cookie が無効か期限切れです。再ログインしてください。".into())
+                Err(tr!("認証に失敗しました。Cookie が無効か期限切れです。再ログインしてください。", "Authentication failed. The cookie is invalid or expired; please log in again.").into())
             }
             Err(ureq::Error::Status(code, r)) => {
                 let body: String = r.into_string().unwrap_or_default().chars().take(160).collect();
                 Err(format!("HTTP {code}: {body}"))
             }
-            Err(e) => Err(format!("通信エラー: {e}")),
+            Err(e) => Err(tr!("通信エラー: {e}", "Network error: {e}")),
         }
     }
 
@@ -152,7 +152,7 @@ impl Client {
     pub fn account_info(&self) -> Result<(String, String), String> {
         let v = self.post("account/account_menu", json!({}), "")?;
         let hdr = find_key(&v, "activeAccountHeaderRenderer")
-            .ok_or("ログインできませんでした（Cookie が無効か期限切れです）。")?;
+            .ok_or(tr!("ログインできませんでした（Cookie が無効か期限切れです）。", "Could not log in (the cookie is invalid or expired)."))?;
         let name = runs_text(&hdr["accountName"]);
         let photo = hdr["accountPhoto"]["thumbnails"]
             .as_array()
@@ -190,8 +190,8 @@ impl Client {
                 0,
                 Playlist {
                     browse_id: "VLLM".into(),
-                    title: "高く評価した曲".into(),
-                    subtitle: "自動プレイリスト".into(),
+                    title: tr!("高く評価した曲", "Liked songs").into(),
+                    subtitle: tr!("自動プレイリスト", "Auto playlist").into(),
                     thumbs: vec![],
                 },
             );
@@ -355,19 +355,19 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
         .user_agent(UA)
         .build();
     let (y, m, d) = civil_from_days(now_secs().div_euclid(86400));
-    let ctx = json!({ "client": { "clientName": "WEB", "clientVersion": format!("2.{y:04}{m:02}{d:02}.00.00"), "hl": "ja", "gl": "JP" } });
+    let ctx = json!({ "client": { "clientName": "WEB", "clientVersion": format!("2.{y:04}{m:02}{d:02}.00.00"), "hl": crate::i18n::hl(), "gl": "JP" } });
     let call = |mut body: Value| -> Result<Value, String> {
         body["context"] = ctx.clone();
         agent
             .post(&format!("{WWW}/youtubei/v1/next?prettyPrint=false"))
             .set("Content-Type", "application/json")
-            .set("Accept-Language", "ja,en;q=0.8")
+            .set("Accept-Language", crate::i18n::accept_language())
             .set("Origin", WWW)
             .set("Referer", &format!("{WWW}/watch?v={video_id}"))
             .send_json(body)
-            .map_err(|e| format!("通信エラー: {e}"))?
+            .map_err(|e| tr!("通信エラー: {e}", "Network error: {e}"))?
             .into_json::<Value>()
-            .map_err(|e| format!("応答を解析できません: {e}"))
+            .map_err(|e| tr!("応答を解析できません: {e}", "Could not parse the response: {e}"))
     };
     let token_in = |items: &Value| -> Option<String> {
         items.as_array()?.iter().rev().find_map(|i| {
@@ -383,7 +383,7 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
         .as_array()
         .and_then(|a| a.iter().find(|c| c["itemSectionRenderer"]["sectionIdentifier"] == "comment-item-section"));
     let Some(mut token) = section.and_then(|s| token_in(&s["itemSectionRenderer"]["contents"])) else {
-        return Err("この動画のコメントはオフになっているか、取得できません".into());
+        return Err(tr!("この動画のコメントはオフになっているか、取得できません", "Comments are turned off for this video or cannot be loaded").into());
     };
 
     let mut out = Vec::new();
@@ -415,7 +415,7 @@ pub fn video_comments(video_id: &str, pages: usize) -> Result<Vec<(String, Strin
         }
     }
     if out.is_empty() {
-        return Err("コメントが見つかりませんでした".into());
+        return Err(tr!("コメントが見つかりませんでした", "No comments found").into());
     }
     Ok(out)
 }
@@ -426,7 +426,7 @@ fn context() -> Value {
         "client": {
             "clientName": "WEB_REMIX",
             "clientVersion": format!("1.{y:04}{m:02}{d:02}.01.00"),
-            "hl": "ja",
+            "hl": crate::i18n::hl(),
             "gl": "JP"
         },
         "user": {}
@@ -636,7 +636,7 @@ fn parse_panel_item(n: &Value) -> Option<Track> {
     // Songs: "Artist • Album • 2020"; videos: "Artist • 1.4億回視聴 • …".
     let album = parts
         .get(1)
-        .filter(|p| !p.contains("視聴") && !p.contains("views") && !p.contains("高評価"))
+        .filter(|p| !p.contains("視聴") && !p.contains("views") && !p.contains("高評価") && !p.contains("likes"))
         .map(|s| s.to_string())
         .unwrap_or_default();
     Some(Track {

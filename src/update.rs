@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::time::Duration;
 
-const LATEST: &str = "https://api.github.com/repos/jet1202/K-tune2-pc/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/virtual-ict-lab/K-tune2-pc/releases/latest";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug)]

@@ -15,7 +15,13 @@ pub enum TrayCmd {
 
 pub struct Tray {
     icon: TrayIcon,
+    show: MenuItem,
     pause: MenuItem,
+    next: MenuItem,
+    prev: MenuItem,
+    pip: MenuItem,
+    quit: MenuItem,
+    playing: std::cell::Cell<bool>,
 }
 
 impl Tray {
@@ -25,12 +31,12 @@ impl Tray {
         let (w, h) = png.dimensions();
         let icon = Icon::from_rgba(png.into_raw(), w, h).ok()?;
 
-        let show = MenuItem::new("K-tune を表示", true, None);
-        let pause = MenuItem::new("再生 / 一時停止", true, None);
-        let next = MenuItem::new("次の曲", true, None);
-        let prev = MenuItem::new("前の曲", true, None);
-        let pip = MenuItem::new("ミニプレイヤー", true, None);
-        let quit = MenuItem::new("終了", true, None);
+        let show = MenuItem::new("", true, None);
+        let pause = MenuItem::new("", true, None);
+        let next = MenuItem::new("", true, None);
+        let prev = MenuItem::new("", true, None);
+        let pip = MenuItem::new("", true, None);
+        let quit = MenuItem::new("", true, None);
         let menu = Menu::new();
         menu.append_items(&[&show, &PredefinedMenuItem::separator(), &pause, &prev, &next, &pip, &PredefinedMenuItem::separator(), &quit])
             .ok()?;
@@ -63,7 +69,23 @@ impl Tray {
             .with_menu_on_left_click(false)
             .build()
             .ok()?;
-        Some(Tray { icon, pause })
+        let t = Tray { icon, show, pause, next, prev, pip, quit, playing: std::cell::Cell::new(false) };
+        t.retranslate();
+        Some(t)
+    }
+
+    /// Sets the menu texts in the current language.
+    pub fn retranslate(&self) {
+        self.show.set_text(tr!("K-tune を表示", "Show K-tune"));
+        self.next.set_text(tr!("次の曲", "Next"));
+        self.prev.set_text(tr!("前の曲", "Previous"));
+        self.pip.set_text(tr!("ミニプレイヤー", "Mini player"));
+        self.quit.set_text(tr!("終了", "Quit"));
+        self.set_pause_text();
+    }
+
+    fn set_pause_text(&self) {
+        self.pause.set_text(if self.playing.get() { tr!("一時停止", "Pause") } else { tr!("再生", "Play") });
     }
 
     pub fn set_playing(&self, title: Option<&str>, paused: bool) {
@@ -73,6 +95,7 @@ impl Tray {
             None => "K-tune".to_string(),
         };
         let _ = self.icon.set_tooltip(Some(tip));
-        self.pause.set_text(if title.is_some() && !paused { "一時停止" } else { "再生" });
+        self.playing.set(title.is_some() && !paused);
+        self.set_pause_text();
     }
 }

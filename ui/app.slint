@@ -181,7 +181,7 @@ export global AppState {
     in-out property <bool> eq-enabled: false;
     in-out property <[float]> eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     in-out property <bool> mono: false;
-    in-out property <[string]> devices: ["システムの既定"];
+    in-out property <[string]> devices: [@tr("システムの既定")];
     in-out property <int> device-index: 0;
     in-out property <int> end-action: 2;
     in-out property <bool> repeat-one: false;
@@ -261,6 +261,8 @@ export global AppState {
     callback open-addons-folder();
     // appearance: 0 system, 1 dark, 2 light
     in-out property <int> theme-mode: 0;
+    // 0 = follow the system, 1 = Japanese, 2 = English.
+    in-out property <int> language-mode: 0;
     in-out property <[color]> accent-colors;
     in-out property <int> accent-index: 0;
     in-out property <[color]> seek-colors;
@@ -542,7 +544,7 @@ component TrackRow inherits Rectangle {
             alignment: center;
             Rectangle { width: 16px; height: 1px; background: Theme.subtext.with-alpha(0.5); }
         }
-        Text { text: "おすすめの曲"; color: Theme.subtext; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+        Text { text: @tr("おすすめの曲"); color: Theme.subtext; font-size: 11px; font-weight: 600; vertical-alignment: center; }
         VerticalLayout {
             alignment: center; horizontal-stretch: 1;
             Rectangle { height: 1px; background: Theme.subtext.with-alpha(0.5); }
@@ -685,7 +687,7 @@ component TrackList inherits Rectangle {
         text: root.empty-text;
         color: Theme.subtext; wrap: word-wrap; horizontal-alignment: center;
     }
-    if root.loading: Text { text: "読み込み中…"; color: Theme.subtext; }
+    if root.loading: Text { text: @tr("読み込み中…"); color: Theme.subtext; }
     function report() {
         AppState.visible-range(root.list,
             floor(-lv.content-y / root.row-h),
@@ -802,7 +804,7 @@ component HomePage inherits Rectangle {
             padding: 16px; spacing: 24px;
             alignment: start;
             if root.show-recent && AppState.recent.length > 0: Shelf {
-                title: "最近再生したプレイリスト";
+                title: @tr("最近再生したプレイリスト");
                 count: AppState.recent.length;
                 card: root.card;
                 for p in AppState.recent: Card {
@@ -826,7 +828,7 @@ component HomePage inherits Rectangle {
         }
     }
     if AppState.home.length == 0: Text {
-        text: AppState.home-loading ? "読み込み中…" : "表示できるおすすめがありません";
+        text: AppState.home-loading ? @tr("読み込み中…") : @tr("表示できるおすすめがありません");
         color: Theme.subtext;
     }
 }
@@ -836,7 +838,7 @@ component SearchPage inherits Rectangle {
         HorizontalLayout {
             padding: 16px; padding-bottom: 8px;
             le := LineEdit {
-                placeholder-text: "曲を検索";
+                placeholder-text: @tr("曲を検索");
                 text: AppState.query;
                 accepted(t) => { AppState.search(t); }
             }
@@ -846,7 +848,7 @@ component SearchPage inherits Rectangle {
             model: AppState.results;
             list: 1;
             loading: AppState.results-loading;
-            empty-text: AppState.query == "" ? "曲名やアーティスト名で検索できます" : "見つかりませんでした";
+            empty-text: AppState.query == "" ? @tr("曲名やアーティスト名で検索できます") : @tr("見つかりませんでした");
         }
     }
     init => { le.focus(); }
@@ -856,7 +858,7 @@ component LibraryPage inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             padding: 16px; padding-bottom: 4px;
-            SectionTitle { text: "ライブラリ"; horizontal-stretch: 1; vertical-alignment: center; }
+            SectionTitle { text: @tr("ライブラリ"); horizontal-stretch: 1; vertical-alignment: center; }
             IconButton { kind: IconKind.refresh; size: 34px; clicked => { AppState.refresh(); } }
         }
         ListView {
@@ -868,7 +870,7 @@ component LibraryPage inherits Rectangle {
             }
         }
     }
-    if AppState.playlists.length == 0: Text { text: "プレイリストがありません"; color: Theme.subtext; }
+    if AppState.playlists.length == 0: Text { text: @tr("プレイリストがありません"); color: Theme.subtext; }
 }
 
 component PlaylistPage inherits Rectangle {
@@ -890,8 +892,8 @@ component PlaylistPage inherits Rectangle {
                 Rectangle { height: 4px; }
                 HorizontalLayout {
                     spacing: 8px; alignment: start;
-                    PillButton { text: "再生"; icon: IconKind.play; primary: true; clicked => { AppState.play-playlist(false); } }
-                    PillButton { text: "シャッフル"; icon: IconKind.shuffle; clicked => { AppState.play-playlist(true); } }
+                    PillButton { text: @tr("再生"); icon: IconKind.play; primary: true; clicked => { AppState.play-playlist(false); } }
+                    PillButton { text: @tr("シャッフル"); icon: IconKind.shuffle; clicked => { AppState.play-playlist(true); } }
                     IconButton {
                         kind: IconKind.pin; size: 36px;
                         tint: AppState.pl-pinned ? Theme.accent : Theme.text;
@@ -913,7 +915,7 @@ component PlaylistPage inherits Rectangle {
             model: AppState.tracks;
             list: 0;
             loading: AppState.tracks-loading;
-            empty-text: "曲がありません";
+            empty-text: @tr("曲がありません");
         }
     }
 }
@@ -975,7 +977,7 @@ component SourceList inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    kind: IconKind.up; size: 30px; tip: "優先度を上げる"; tip-above: true;
+                    kind: IconKind.up; size: 30px; tip: @tr("優先度を上げる"); tip-above: true;
                     tint: i > 0 ? Theme.text : Theme.surface2;
                     clicked => { if (i > 0) { AppState.source-move(root.kind, i, -1); } }
                 }
@@ -983,7 +985,7 @@ component SourceList inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    kind: IconKind.down; size: 30px; tip: "優先度を下げる"; tip-above: true;
+                    kind: IconKind.down; size: 30px; tip: @tr("優先度を下げる"); tip-above: true;
                     tint: i < root.model.length - 1 ? Theme.text : Theme.surface2;
                     clicked => { if (i < root.model.length - 1) { AppState.source-move(root.kind, i, 1); } }
                 }
@@ -1009,45 +1011,54 @@ component SettingsPage inherits Rectangle {
             width: parent.width;
             padding: 20px; spacing: 6px;
             alignment: start;
-            SectionTitle { text: "設定"; font-size: 22px; }
+            SectionTitle { text: @tr("設定"); font-size: 22px; }
             Rectangle { height: 8px; }
-            SectionTitle { text: "外観"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("外観"); font-size: 15px; color: Theme.accent; }
             SettingRow {
-                title: "テーマ";
+                title: @tr("言語") + " / Language";
                 ComboBox {
                     width: 200px;
-                    model: ["システムの既定", "ダーク", "ライト"];
+                    model: [@tr("システムの既定"), "日本語", "English"];
+                    current-index <=> AppState.language-mode;
+                    selected => { AppState.settings-changed(); }
+                }
+            }
+            SettingRow {
+                title: @tr("テーマ");
+                ComboBox {
+                    width: 200px;
+                    model: [@tr("システムの既定"), @tr("ダーク"), @tr("ライト")];
                     current-index <=> AppState.theme-mode;
                     selected => { AppState.settings-changed(); }
                 }
             }
-            Text { text: "アクセントカラー"; color: Theme.text; }
-            Text { text: "ボタンや見出しなど、強調する部分の色です。"; color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
+            Text { text: @tr("アクセントカラー"); color: Theme.text; }
+            Text { text: @tr("ボタンや見出しなど、強調する部分の色です。"); color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
             ColorSwatches {
                 colors: AppState.accent-colors; selected: AppState.accent-index;
                 picked(i) => { AppState.set-accent(i); }
             }
             Rectangle { height: 4px; }
-            Text { text: "シークバーの色"; color: Theme.text; }
-            Text { text: "左から「アクセントカラーと同じ」「白（ライトテーマでは黒）」、その後は各色です。"; color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
+            Text { text: @tr("シークバーの色"); color: Theme.text; }
+            Text { text: @tr("左から「アクセントカラーと同じ」「白（ライトテーマでは黒）」、その後は各色です。"); color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
             ColorSwatches {
                 colors: AppState.seek-colors; selected: AppState.seek-index;
                 picked(i) => { AppState.set-seek(i); }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "音量"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("音量"); font-size: 15px; color: Theme.accent; }
             SettingRow {
-                title: "曲ごとの音量をそろえる（ノーマライズ）";
-                note: "曲ごとの音量差をなくし、どの曲も同じ大きさで再生します。YouTube Music の曲ごとのラウドネス値を使うため、ログイン時のみ有効です。";
+                title: @tr("曲ごとの音量をそろえる（ノーマライズ）");
+                note: @tr("曲ごとの音量差をなくし、どの曲も同じ大きさで再生します。YouTube Music の曲ごとのラウドネス値を使うため、ログイン時のみ有効です。");
                 Switch { checked <=> AppState.normalize; toggled => { AppState.settings-changed(); } }
             }
             SettingRow {
-                title: "曲の中の音量を一定にする";
-                note: "小さい音を持ち上げ、大きい音を抑えます（YouTube の「一定音量」に相当）。";
+                title: @tr("曲の中の音量を一定にする");
+                note: @tr("小さい音を持ち上げ、大きい音を抑えます（YouTube の「一定音量」に相当）。");
                 Switch { checked <=> AppState.level; toggled => { AppState.settings-changed(); } }
             }
             SettingRow {
-                title: "一定化の強さ";
+                title: @tr("一定化の強さ");
                 Slider {
                     width: 200px; minimum: 0; maximum: 100; enabled: AppState.level;
                     value <=> AppState.level-strength;
@@ -1056,24 +1067,24 @@ component SettingsPage inherits Rectangle {
                 Text { text: round(AppState.level-strength) + "%"; color: Theme.subtext; width: 40px; vertical-alignment: center; }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "音質・出力"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("音質・出力"); font-size: 15px; color: Theme.accent; }
             SettingRow {
-                title: "音質";
-                note: "次に読み込む曲から反映されます。";
+                title: @tr("音質");
+                note: @tr("次に読み込む曲から反映されます。");
                 ComboBox {
                     width: 200px;
-                    model: ["高音質", "標準", "低音質（通信量を節約）"];
+                    model: [@tr("高音質"), @tr("標準"), @tr("低音質（通信量を節約）")];
                     current-index <=> AppState.quality;
                     selected => { AppState.settings-changed(); }
                 }
             }
             SettingRow {
-                title: "モノラル再生";
-                note: "左右のチャンネルを 1 つにまとめます。";
+                title: @tr("モノラル再生");
+                note: @tr("左右のチャンネルを 1 つにまとめます。");
                 Switch { checked <=> AppState.mono; toggled => { AppState.settings-changed(); } }
             }
             SettingRow {
-                title: "再生デバイス";
+                title: @tr("再生デバイス");
                 ComboBox {
                     width: 260px;
                     model: AppState.devices;
@@ -1082,35 +1093,35 @@ component SettingsPage inherits Rectangle {
                 }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "曲の取得元"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("曲の取得元"); font-size: 15px; color: Theme.accent; }
             Text {
-                text: "上から順に試し、最初に取得できた音源を再生します。オフにした取得元は使いません。";
+                text: @tr("上から順に試し、最初に取得できた音源を再生します。オフにした取得元は使いません。");
                 color: Theme.subtext; font-size: 12px; wrap: word-wrap;
             }
             SourceList { model: AppState.stream-sources; kind: 0; }
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "アドオン：設定フォルダの addons に JSON を置くと追加されます（書式は README を参照）。";
+                    text: @tr("アドオン：設定フォルダの addons に JSON を置くと追加されます（書式は README を参照）。");
                     color: Theme.subtext; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center;
                 }
-                PillButton { text: "フォルダを開く"; icon: IconKind.open; height: 32px; clicked => { AppState.open-addons-folder(); } }
+                PillButton { text: @tr("フォルダを開く"); icon: IconKind.open; height: 32px; clicked => { AppState.open-addons-folder(); } }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "歌詞の取得元"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("歌詞の取得元"); font-size: 15px; color: Theme.accent; }
             Text {
-                text: "上から順に探し、最初に見つかった歌詞を表示します。時間情報のある歌詞（同期歌詞）は再生位置に合わせて表示します。";
+                text: @tr("上から順に探し、最初に見つかった歌詞を表示します。時間情報のある歌詞（同期歌詞）は再生位置に合わせて表示します。");
                 color: Theme.subtext; font-size: 12px; wrap: word-wrap;
             }
             SourceList { model: AppState.lyric-sources; kind: 1; }
             SettingRow {
-                title: "同期歌詞を優先する";
-                note: "上位の取得元に時間情報のない歌詞しかないとき、下位の取得元の同期歌詞を使います（見つかるまではテキストの歌詞を表示します）。";
+                title: @tr("同期歌詞を優先する");
+                note: @tr("上位の取得元に時間情報のない歌詞しかないとき、下位の取得元の同期歌詞を使います（見つかるまではテキストの歌詞を表示します）。");
                 Switch { checked <=> AppState.prefer-synced; toggled => { AppState.settings-changed(); } }
             }
             Rectangle { height: 8px; }
             HorizontalLayout {
-                SectionTitle { text: "イコライザー"; font-size: 15px; color: Theme.accent; horizontal-stretch: 1; vertical-alignment: center; }
+                SectionTitle { text: @tr("イコライザー"); font-size: 15px; color: Theme.accent; horizontal-stretch: 1; vertical-alignment: center; }
                 Switch { checked <=> AppState.eq-enabled; toggled => { AppState.settings-changed(); } }
             }
             for b[i] in root.bands: HorizontalLayout {
@@ -1129,33 +1140,33 @@ component SettingsPage inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: end;
-                Button { text: "リセット"; enabled: AppState.eq-enabled; clicked => { AppState.eq-reset(); } }
+                Button { text: @tr("リセット"); enabled: AppState.eq-enabled; clicked => { AppState.eq-reset(); } }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "アプリ"; font-size: 15px; color: Theme.accent; }
+            SectionTitle { text: @tr("アプリ"); font-size: 15px; color: Theme.accent; }
             SettingRow {
-                title: "Discord に再生中の曲を表示";
-                note: "Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。";
+                title: @tr("Discord に再生中の曲を表示");
+                note: @tr("Discord のアクティビティに曲名・アーティスト・ジャケットを表示します（Discord が起動している場合）。");
                 Switch { checked <=> AppState.discord; toggled => { AppState.settings-changed(); } }
             }
             SettingRow {
-                title: "新しいバージョンを確認する";
-                note: "起動時に GitHub のリリースを確認し、新しいバージョンがあればお知らせします。現在のバージョン: " + AppState.app-version
-                    + (AppState.update-version != "" ? "（" + AppState.update-version + " が公開されています）" : "");
+                title: @tr("新しいバージョンを確認する");
+                note: @tr("起動時に GitHub のリリースを確認し、新しいバージョンがあればお知らせします。現在のバージョン: {}", AppState.app-version)
+                    + (AppState.update-version != "" ? @tr("（{} が公開されています）", AppState.update-version) : "");
                 if AppState.update-version != "": PillButton {
-                    text: "ダウンロードページ"; icon: IconKind.open; height: 32px;
+                    text: @tr("ダウンロードページ"); icon: IconKind.open; height: 32px;
                     clicked => { AppState.open-update(); }
                 }
                 Switch { checked <=> AppState.check-updates; toggled => { AppState.settings-changed(); } }
             }
             if AppState.is-windows: SettingRow {
-                title: "× で閉じたときにトレイに格納する";
-                note: "ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。";
+                title: @tr("× で閉じたときにトレイに格納する");
+                note: @tr("ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。");
                 Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }
             }
             Rectangle { height: 8px; }
-            SectionTitle { text: "ダウンロード"; font-size: 15px; color: Theme.accent; }
-            Text { text: "保存先: " + AppState.download-dir; color: Theme.subtext; wrap: word-wrap; font-size: 12px; }
+            SectionTitle { text: @tr("ダウンロード"); font-size: 15px; color: Theme.accent; }
+            Text { text: @tr("保存先: {}", AppState.download-dir); color: Theme.subtext; wrap: word-wrap; font-size: 12px; }
             Rectangle { height: 24px; }
         }
     }
@@ -1165,7 +1176,7 @@ component AccountsPage inherits Rectangle {
     VerticalLayout {
         padding: 20px; spacing: 10px;
         alignment: start;
-        SectionTitle { text: "アカウントの管理"; font-size: 22px; }
+        SectionTitle { text: @tr("アカウントの管理"); font-size: 22px; }
         for a in AppState.accounts: Rectangle {
             height: 60px;
             border-radius: 8px;
@@ -1178,26 +1189,26 @@ component AccountsPage inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center; horizontal-stretch: 1; spacing: 2px;
-                    Text { text: a.name == "" ? "（名前未取得）" : a.name; color: Theme.text; overflow: elide; }
-                    if a.active: Text { text: "使用中"; color: Theme.accent; font-size: 12px; }
+                    Text { text: a.name == "" ? @tr("（名前未取得）") : a.name; color: Theme.text; overflow: elide; }
+                    if a.active: Text { text: @tr("使用中"); color: Theme.accent; font-size: 12px; }
                 }
                 if !a.active: VerticalLayout {
                     alignment: center;
-                    Button { text: "切り替え"; clicked => { AppState.switch-account(a.id); } }
+                    Button { text: @tr("切り替え"); clicked => { AppState.switch-account(a.id); } }
                 }
                 VerticalLayout {
                     alignment: center;
-                    Button { text: a.active ? "ログアウト" : "削除"; clicked => { AppState.remove-account(a.id); } }
+                    Button { text: a.active ? @tr("ログアウト") : @tr("削除"); clicked => { AppState.remove-account(a.id); } }
                 }
             }
         }
-        if AppState.accounts.length == 0: Text { text: "保存されたアカウントはありません"; color: Theme.subtext; }
+        if AppState.accounts.length == 0: Text { text: @tr("保存されたアカウントはありません"); color: Theme.subtext; }
         HorizontalLayout {
             alignment: start;
-            PillButton { text: "アカウントを追加"; icon: IconKind.add; clicked => { AppState.adding-account = true; } }
+            PillButton { text: @tr("アカウントを追加"); icon: IconKind.add; clicked => { AppState.adding-account = true; } }
         }
         Text {
-            text: "ログイン情報（Cookie）はこの PC の設定フォルダにのみ保存され、削除するとファイルも消去されます。";
+            text: @tr("ログイン情報（Cookie）はこの PC の設定フォルダにのみ保存され、削除するとファイルも消去されます。");
             color: Theme.subtext; font-size: 12px; wrap: word-wrap;
         }
     }
@@ -1210,7 +1221,7 @@ component QueuePanel inherits Rectangle {
         HorizontalLayout {
             padding-left: 12px; padding-right: 8px; padding-top: 4px; spacing: 4px;
             Text {
-                text: "再生キュー（" + AppState.queue.length + " 曲）"; color: Theme.text; font-weight: 600;
+                text: @tr("再生キュー（{} 曲）", AppState.queue.length); color: Theme.text; font-weight: 600;
                 vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
             }
             IconButton { kind: IconKind.shuffle; size: 34px; clicked => { AppState.queue-shuffle(); } }
@@ -1219,9 +1230,9 @@ component QueuePanel inherits Rectangle {
                 tint: AppState.repeat-one ? Theme.accent : Theme.text;
                 clicked => { AppState.set-repeat-one(!AppState.repeat-one); }
             }
-            IconButton { kind: IconKind.dedupe; size: 34px; tip: "重複を削除"; tip-above: true; clicked => { AppState.queue-dedupe(); } }
+            IconButton { kind: IconKind.dedupe; size: 34px; tip: @tr("重複を削除"); tip-above: true; clicked => { AppState.queue-dedupe(); } }
             IconButton {
-                kind: IconKind.delete; size: 34px; tip: "キューをすべて削除"; tip-above: true;
+                kind: IconKind.delete; size: 34px; tip: @tr("キューをすべて削除"); tip-above: true;
                 clicked => { if (AppState.queue.length > 0) { AppState.confirm-clear = true; } }
             }
         }
@@ -1230,7 +1241,7 @@ component QueuePanel inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             ComboBox {
                 width: 180px;
-                model: ["終了後に停止", "キューを繰り返す", "おすすめの曲を再生"];
+                model: [@tr("終了後に停止"), @tr("キューを繰り返す"), @tr("おすすめの曲を再生")];
                 current-index <=> AppState.end-action;
                 selected => { AppState.set-end-action(self.current-index); }
             }
@@ -1239,7 +1250,7 @@ component QueuePanel inherits Rectangle {
             vertical-stretch: 1;
             model: AppState.queue;
             list: 2;
-            empty-text: "キューは空です";
+            empty-text: @tr("キューは空です");
         }
     }
 }
@@ -1279,7 +1290,7 @@ component LyricsPanel inherits Rectangle {
             padding: 16px; spacing: AppState.lyrics-synced ? 6px : 2px;
             alignment: start;
             if AppState.lyrics-loading || AppState.lyrics-lines.length == 0: Text {
-                text: AppState.lyrics-loading ? "歌詞を読み込み中…" : "この曲の歌詞は見つかりませんでした";
+                text: AppState.lyrics-loading ? @tr("歌詞を読み込み中…") : @tr("この曲の歌詞は見つかりませんでした");
                 color: Theme.subtext; font-size: 16px; wrap: word-wrap;
             }
             if !AppState.lyrics-loading: VerticalLayout {
@@ -1314,7 +1325,7 @@ component LyricsPanel inherits Rectangle {
                 }
             }
             if AppState.lyrics-source != "" && !AppState.lyrics-loading: Text {
-                text: "提供元: " + AppState.lyrics-source; color: Theme.subtext; font-size: 12px; wrap: word-wrap;
+                text: @tr("提供元: {}", AppState.lyrics-source); color: Theme.subtext; font-size: 12px; wrap: word-wrap;
             }
             Rectangle { height: AppState.lyrics-synced ? root.height / 2 : 0px; }
         }
@@ -1341,7 +1352,7 @@ component CommentsPanel inherits Rectangle {
     if AppState.comments.length == 0: Text {
         width: root.width - 32px;
         horizontal-alignment: center; wrap: word-wrap;
-        text: AppState.comments-loading ? "コメントを読み込み中…（少し時間がかかります）" : AppState.comments-error != "" ? AppState.comments-error : "コメントはありません";
+        text: AppState.comments-loading ? @tr("コメントを読み込み中…（少し時間がかかります）") : AppState.comments-error != "" ? AppState.comments-error : @tr("コメントはありません");
         color: Theme.subtext;
     }
 }
@@ -1420,11 +1431,11 @@ component NowPlaying inherits Rectangle {
             HorizontalLayout {
                 alignment: center; spacing: 8px;
                 PillButton {
-                    text: "詳細"; icon: IconKind.info; active: AppState.np-tab == 3;
+                    text: @tr("詳細"); icon: IconKind.info; active: AppState.np-tab == 3;
                     clicked => { AppState.np-tab = 3; }
                 }
                 PillButton {
-                    text: "歌詞"; icon: IconKind.lyrics; active: AppState.np-tab == 1;
+                    text: @tr("歌詞"); icon: IconKind.lyrics; active: AppState.np-tab == 1;
                     clicked => { AppState.np-tab = 1; }
                 }
             }
@@ -1436,10 +1447,10 @@ component NowPlaying inherits Rectangle {
             clip: true;
             VerticalLayout {
                 HorizontalLayout {
-                    Tab { text: "次の曲"; active: AppState.np-tab == 0; clicked => { AppState.np-tab = 0; } }
-                    Tab { text: "歌詞"; active: AppState.np-tab == 1; clicked => { AppState.np-tab = 1; } }
-                    Tab { text: "コメント"; active: AppState.np-tab == 2; clicked => { AppState.np-tab = 2; } }
-                    Tab { text: "詳細"; active: AppState.np-tab == 3; clicked => { AppState.np-tab = 3; } }
+                    Tab { text: @tr("次の曲"); active: AppState.np-tab == 0; clicked => { AppState.np-tab = 0; } }
+                    Tab { text: @tr("歌詞"); active: AppState.np-tab == 1; clicked => { AppState.np-tab = 1; } }
+                    Tab { text: @tr("コメント"); active: AppState.np-tab == 2; clicked => { AppState.np-tab = 2; } }
+                    Tab { text: @tr("詳細"); active: AppState.np-tab == 3; clicked => { AppState.np-tab = 3; } }
                 }
                 Rectangle { height: 1px; background: Theme.surface2; }
                 Rectangle {
@@ -1555,13 +1566,13 @@ component Sidebar inherits Rectangle {
                 Text { text: "K-tune"; font-size: 21px; font-weight: 800; color: Theme.text; vertical-alignment: center; }
             }
         }
-        NavItem { text: "ホーム"; icon: IconKind.home; collapsed: root.collapsed; active: AppState.page == 0; clicked => { AppState.go(0); } }
-        NavItem { text: "検索"; icon: IconKind.search; collapsed: root.collapsed; active: AppState.page == 1; clicked => { AppState.go(1); } }
-        NavItem { text: "ライブラリ"; icon: IconKind.library; collapsed: root.collapsed; active: AppState.page == 2; clicked => { AppState.go(2); } }
+        NavItem { text: @tr("ホーム"); icon: IconKind.home; collapsed: root.collapsed; active: AppState.page == 0; clicked => { AppState.go(0); } }
+        NavItem { text: @tr("検索"); icon: IconKind.search; collapsed: root.collapsed; active: AppState.page == 1; clicked => { AppState.go(1); } }
+        NavItem { text: @tr("ライブラリ"); icon: IconKind.library; collapsed: root.collapsed; active: AppState.page == 2; clicked => { AppState.go(2); } }
         Rectangle { height: 1px; background: Theme.surface2; }
         if !root.collapsed: HorizontalLayout {
             padding: 8px; padding-top: 12px;
-            Text { text: "最近再生したプレイリスト"; color: Theme.subtext; font-size: 12px; overflow: elide; }
+            Text { text: @tr("最近再生したプレイリスト"); color: Theme.subtext; font-size: 12px; overflow: elide; }
         }
         if root.collapsed: Rectangle { height: 6px; }
         ListView {
@@ -1575,7 +1586,7 @@ component Sidebar inherits Rectangle {
             }
         }
         if AppState.recent.length == 0 && !root.collapsed: Text {
-            text: "まだありません"; color: Theme.subtext; font-size: 12px; horizontal-alignment: center;
+            text: @tr("まだありません"); color: Theme.subtext; font-size: 12px; horizontal-alignment: center;
         }
     }
 }
@@ -1611,11 +1622,11 @@ component PlayerBar inherits Rectangle {
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1;
                     Text {
-                        text: AppState.has-media ? AppState.now-title : "再生していません";
+                        text: AppState.has-media ? AppState.now-title : @tr("再生していません");
                         color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide;
                     }
                     Text {
-                        text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                        text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
                         color: Theme.subtext; font-size: 12px; overflow: elide;
                     }
                 }
@@ -1631,7 +1642,7 @@ component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    kind: IconKind.device; tint: Theme.subtext; tip: "再生デバイス"; tip-above: true;
+                    kind: IconKind.device; tint: Theme.subtext; tip: @tr("再生デバイス"); tip-above: true;
                     clicked => {
                         AppState.refresh-devices();
                         AppState.open-menu(3, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y + self.height);
@@ -1642,7 +1653,7 @@ component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
-                    kind: IconKind.pip; tip: "ミニプレイヤー"; tip-above: true;
+                    kind: IconKind.pip; tip: @tr("ミニプレイヤー"); tip-above: true;
                     tint: AppState.pip-open ? Theme.accent : Theme.subtext;
                     clicked => { AppState.toggle-pip(); }
                 }
@@ -1724,7 +1735,7 @@ component MiniPlayer inherits Rectangle {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
             Text { text: AppState.now-title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
             Text {
-                text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
                 color: Theme.subtext; font-size: 12px; overflow: elide;
             }
         }
@@ -1827,7 +1838,7 @@ component FullPlayer inherits Rectangle {
                 overflow: elide; horizontal-alignment: center;
             }
             Text {
-                text: AppState.media-loading ? "読み込み中…" : AppState.now-artist;
+                text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
                 font-size: 15px; color: Theme.subtext; overflow: elide; horizontal-alignment: center;
             }
         }
@@ -1862,21 +1873,21 @@ component FullPlayer inherits Rectangle {
         VolumeControl { }
         HorizontalLayout {
             height: 56px;
-            OptionButton { horizontal-stretch: 1; text: "詳細"; icon: IconKind.info; clicked => { AppState.sheet = 4; } }
-            OptionButton { horizontal-stretch: 1; text: "コメント"; icon: IconKind.comment; clicked => { AppState.sheet = 3; } }
+            OptionButton { horizontal-stretch: 1; text: @tr("詳細"); icon: IconKind.info; clicked => { AppState.sheet = 4; } }
+            OptionButton { horizontal-stretch: 1; text: @tr("コメント"); icon: IconKind.comment; clicked => { AppState.sheet = 3; } }
             OptionButton {
-                horizontal-stretch: 1; text: "再生デバイス"; icon: IconKind.device;
+                horizontal-stretch: 1; text: @tr("再生デバイス"); icon: IconKind.device;
                 clicked => {
                     AppState.refresh-devices();
                     AppState.open-menu(3, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y);
                 }
             }
             OptionButton {
-                horizontal-stretch: 1; text: "歌詞"; icon: IconKind.lyrics; active: AppState.sheet == 2;
+                horizontal-stretch: 1; text: @tr("歌詞"); icon: IconKind.lyrics; active: AppState.sheet == 2;
                 clicked => { AppState.sheet = AppState.sheet == 2 ? 0 : 2; }
             }
             OptionButton {
-                horizontal-stretch: 1; text: "再生キュー"; icon: IconKind.queue; active: AppState.sheet == 1;
+                horizontal-stretch: 1; text: @tr("再生キュー"); icon: IconKind.queue; active: AppState.sheet == 1;
                 clicked => { AppState.sheet = AppState.sheet == 1 ? 0 : 1; }
             }
         }
@@ -1897,7 +1908,7 @@ component Sheet inherits Rectangle {
             HorizontalLayout {
                 height: 48px; padding-left: 16px; padding-right: 8px;
                 Text {
-                    text: AppState.sheet == 1 ? "再生キュー" : AppState.sheet == 2 ? "歌詞" : AppState.sheet == 3 ? "コメント" : "詳細";
+                    text: AppState.sheet == 1 ? @tr("再生キュー") : AppState.sheet == 2 ? @tr("歌詞") : AppState.sheet == 3 ? @tr("コメント") : @tr("詳細");
                     font-size: 16px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1;
                 }
                 VerticalLayout {
@@ -1926,7 +1937,7 @@ component MobileView inherits Rectangle {
                 IconButton { kind: IconKind.back; clicked => { AppState.go-back(); } }
             }
             Text {
-                text: AppState.page == 0 ? "K-tune" : AppState.page == 1 ? "検索" : AppState.page == 2 ? "ライブラリ" : AppState.page == 3 ? AppState.pl-title : AppState.page == 4 ? "設定" : "アカウント";
+                text: AppState.page == 0 ? "K-tune" : AppState.page == 1 ? @tr("検索") : AppState.page == 2 ? @tr("ライブラリ") : AppState.page == 3 ? AppState.pl-title : AppState.page == 4 ? @tr("設定") : @tr("アカウント");
                 font-size: AppState.page == 0 ? 20px : 17px; font-weight: 800; color: Theme.text;
                 vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
             }
@@ -1939,9 +1950,9 @@ component MobileView inherits Rectangle {
         if AppState.has-media: MiniPlayer { }
         HorizontalLayout {
             height: 56px;
-            BottomNavItem { horizontal-stretch: 1; text: "ホーム"; icon: IconKind.home; active: AppState.page == 0; clicked => { AppState.go(0); } }
-            BottomNavItem { horizontal-stretch: 1; text: "検索"; icon: IconKind.search; active: AppState.page == 1; clicked => { AppState.go(1); } }
-            BottomNavItem { horizontal-stretch: 1; text: "ライブラリ"; icon: IconKind.library; active: AppState.page == 2; clicked => { AppState.go(2); } }
+            BottomNavItem { horizontal-stretch: 1; text: @tr("ホーム"); icon: IconKind.home; active: AppState.page == 0; clicked => { AppState.go(0); } }
+            BottomNavItem { horizontal-stretch: 1; text: @tr("検索"); icon: IconKind.search; active: AppState.page == 1; clicked => { AppState.go(1); } }
+            BottomNavItem { horizontal-stretch: 1; text: @tr("ライブラリ"); icon: IconKind.library; active: AppState.page == 2; clicked => { AppState.go(2); } }
         }
     }
     if AppState.full-player && AppState.has-media: FullPlayer {
@@ -1972,30 +1983,30 @@ component LoginView inherits Rectangle {
                 border-radius: 12px;
                 card-layout := VerticalLayout {
                     padding: 24px; spacing: 10px;
-                    Text { text: AppState.adding-account ? "アカウントを追加" : "K-tune"; font-size: 28px; font-weight: 800; color: Theme.text; }
-                    Text { text: "YouTube Music アカウントでログインします。"; color: Theme.subtext; wrap: word-wrap; }
+                    Text { text: AppState.adding-account ? @tr("アカウントを追加") : "K-tune"; font-size: 28px; font-weight: 800; color: Theme.text; }
+                    Text { text: @tr("YouTube Music アカウントでログインします。"); color: Theme.subtext; wrap: word-wrap; }
                     Button {
-                        text: AppState.web-login ? "ブラウザでログイン中…" : "ブラウザでログイン";
+                        text: AppState.web-login ? @tr("ブラウザでログイン中…") : @tr("ブラウザでログイン");
                         primary: true;
                         enabled: !AppState.busy;
                         clicked => { AppState.login-web(); }
                     }
                     Text {
-                        text: "ログイン用のブラウザウィンドウ（Chrome / Edge）が開きます。いつも通り Google アカウントでログインすると、自動で K-tune に取り込まれます。普段のブラウザのログイン状態には影響しません。";
+                        text: @tr("ログイン用のブラウザウィンドウ（Chrome / Edge）が開きます。いつも通り Google アカウントでログインすると、自動で K-tune に取り込まれます。普段のブラウザのログイン状態には影響しません。");
                         color: Theme.subtext; wrap: word-wrap; font-size: 12px;
                     }
                     if AppState.web-login: Button {
-                        text: "ブラウザでのログインをやめる";
+                        text: @tr("ブラウザでのログインをやめる");
                         clicked => { AppState.cancel-web-login(); }
                     }
                     if AppState.status != "" && AppState.web-login: Text {
                         text: AppState.status; color: Theme.accent; wrap: word-wrap; font-size: 12px;
                     }
                     Rectangle { height: 8px; }
-                    Text { text: "ほかの方法"; font-weight: 700; color: Theme.subtext; font-size: 12px; }
-                    Text { text: "方法1: ブラウザから取り込む"; font-weight: 700; color: Theme.text; }
+                    Text { text: @tr("ほかの方法"); font-weight: 700; color: Theme.subtext; font-size: 12px; }
+                    Text { text: @tr("方法1: ブラウザから取り込む"); font-weight: 700; color: Theme.text; }
                     Text {
-                        text: "ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。";
+                        text: @tr("ブラウザで music.youtube.com にログイン済みなら、そのログイン情報を yt-dlp で取り込みます。Chrome / Edge は新しい暗号化のため失敗することがあります。別のアカウントを追加するときは、先にブラウザ側でそのアカウントに切り替えてください。");
                         color: Theme.subtext; wrap: word-wrap; font-size: 12px;
                     }
                     HorizontalLayout {
@@ -2005,26 +2016,26 @@ component LoginView inherits Rectangle {
                             model: ["firefox", "chrome", "edge", "brave", "vivaldi", "opera", "chromium"];
                         }
                         Button {
-                            text: "取り込む";
+                            text: @tr("取り込む");
                             enabled: !AppState.busy;
                             clicked => { AppState.login-browser(cb.current-value); }
                         }
                     }
-                    Text { text: "方法2: Cookie を貼り付け"; font-weight: 700; color: Theme.text; }
+                    Text { text: @tr("方法2: Cookie を貼り付け"); font-weight: 700; color: Theme.text; }
                     Text {
-                        text: "ブラウザで music.youtube.com を開き、開発者ツール (F12) → ネットワーク → 「browse」リクエスト → リクエストヘッダーの cookie の値をコピーして貼り付けます（cookies.txt 形式も可）。";
+                        text: @tr("ブラウザで music.youtube.com を開き、開発者ツール (F12) → ネットワーク → 「browse」リクエスト → リクエストヘッダーの cookie の値をコピーして貼り付けます（cookies.txt 形式も可）。");
                         color: Theme.subtext; wrap: word-wrap; font-size: 12px;
                     }
                     // Masked single-line input: the cookie is a secret.
-                    te := LineEdit { placeholder-text: "cookie の値を貼り付け"; input-type: password; }
+                    te := LineEdit { placeholder-text: @tr("cookie の値を貼り付け"); input-type: password; }
                     Button {
-                        text: "Cookie でログイン";
+                        text: @tr("Cookie でログイン");
                         primary: true;
                         enabled: !AppState.busy && te.text != "";
                         clicked => { AppState.login-cookie(te.text); }
                     }
                     if AppState.adding-account && AppState.logged-in: Button {
-                        text: "キャンセル";
+                        text: @tr("キャンセル");
                         enabled: !AppState.busy;
                         clicked => { AppState.cancel-login(); }
                     }
@@ -2057,10 +2068,10 @@ component MenuRow inherits Rectangle {
 component Menu inherits Rectangle {
     property <[string]> items:
         AppState.menu-kind == 0 ? (AppState.menu-list == 2
-            ? ["次に再生", "再生キューに追加", "ダウンロード", "曲の情報", "キューから削除"]
-            : ["次に再生", "再生キューに追加", "ダウンロード", "曲の情報"]) :
-        AppState.menu-kind == 1 ? ["次に再生", "再生キューに追加", "再生キューに追加（シャッフル）"] :
-        AppState.menu-kind == 2 ? ["アカウントを追加", "アカウントの管理", "設定"] :
+            ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報"), @tr("キューから削除")]
+            : [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報")]) :
+        AppState.menu-kind == 1 ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）")] :
+        AppState.menu-kind == 2 ? [@tr("アカウントを追加"), @tr("アカウントの管理"), @tr("設定")] :
         AppState.devices;
     property <length> w: AppState.menu-kind == 3 ? min(root.width - 16px, 340px) : 240px;
     property <length> h: min(root.height - 16px, root.items.length * 40px + 12px);
@@ -2115,15 +2126,15 @@ component InfoDialog inherits Rectangle {
         TouchArea { }
         lay := VerticalLayout {
             padding: 20px; spacing: 10px;
-            Text { text: "曲の情報"; font-size: 18px; font-weight: 700; color: Theme.text; }
-            InfoRow { label: "タイトル"; value: AppState.info-title; }
-            InfoRow { label: "アーティスト"; value: AppState.info-artist; }
-            InfoRow { label: "アルバム"; value: AppState.info-album; }
-            InfoRow { label: "長さ"; value: AppState.info-duration; }
+            Text { text: @tr("曲の情報"); font-size: 18px; font-weight: 700; color: Theme.text; }
+            InfoRow { label: @tr("タイトル"); value: AppState.info-title; }
+            InfoRow { label: @tr("アーティスト"); value: AppState.info-artist; }
+            InfoRow { label: @tr("アルバム"); value: AppState.info-album; }
+            InfoRow { label: @tr("長さ"); value: AppState.info-duration; }
             InfoRow { label: "URL"; value: AppState.info-url; }
             HorizontalLayout {
                 alignment: end;
-                Button { text: "閉じる"; clicked => { AppState.info-open = false; } }
+                Button { text: @tr("閉じる"); clicked => { AppState.info-open = false; } }
             }
         }
     }
@@ -2148,16 +2159,16 @@ component ConfirmClearDialog inherits Rectangle {
         TouchArea { }
         lay := VerticalLayout {
             padding: 20px; spacing: 12px;
-            Text { text: "再生キューをすべて削除しますか？"; font-size: 17px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            Text { text: @tr("再生キューをすべて削除しますか？"); font-size: 17px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
             Text {
-                text: "キューの " + AppState.queue.length + " 曲がすべて削除され、再生が停止します。";
+                text: @tr("キューの {} 曲がすべて削除され、再生が停止します。", AppState.queue.length);
                 color: Theme.subtext; wrap: word-wrap;
             }
             HorizontalLayout {
                 alignment: end; spacing: 8px;
-                PillButton { text: "キャンセル"; has-icon: false; clicked => { AppState.confirm-clear = false; } }
+                PillButton { text: @tr("キャンセル"); has-icon: false; clicked => { AppState.confirm-clear = false; } }
                 PillButton {
-                    text: "すべて削除"; icon: IconKind.delete; primary: true;
+                    text: @tr("すべて削除"); icon: IconKind.delete; primary: true;
                     clicked => { AppState.confirm-clear = false; AppState.queue-clear(); }
                 }
             }
@@ -2185,7 +2196,7 @@ export component AppWindow inherits Window {
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     changed dark => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
 
-    if AppState.checking: Text { text: "起動中…"; color: Theme.subtext; }
+    if AppState.checking: Text { text: @tr("起動中…"); color: Theme.subtext; }
     if AppState.logged-in && !root.portrait && !AppState.adding-account: DesktopView {
         x: 0; y: 0; width: root.width; height: root.height;
         compact: root.width < 900px;
@@ -2211,12 +2222,12 @@ export component AppWindow inherits Window {
             padding: 10px; padding-left: 14px; spacing: 8px;
             VerticalLayout {
                 alignment: center; spacing: 2px; horizontal-stretch: 1;
-                Text { text: "新しいバージョン " + AppState.update-version + " が公開されています"; color: Theme.text; font-weight: 700; wrap: word-wrap; }
-                Text { text: "現在のバージョン: " + AppState.app-version; color: Theme.subtext; font-size: 12px; }
+                Text { text: @tr("新しいバージョン {} が公開されています", AppState.update-version); color: Theme.text; font-weight: 700; wrap: word-wrap; }
+                Text { text: @tr("現在のバージョン: {}", AppState.app-version); color: Theme.subtext; font-size: 12px; }
             }
             VerticalLayout {
                 alignment: center;
-                PillButton { text: "ダウンロード"; icon: IconKind.open; primary: true; height: 34px; clicked => { AppState.open-update(); } }
+                PillButton { text: @tr("ダウンロード"); icon: IconKind.open; primary: true; height: 34px; clicked => { AppState.open-update(); } }
             }
             VerticalLayout {
                 alignment: center;
@@ -2251,7 +2262,7 @@ export component AppWindow inherits Window {
 // Small always-on-top player. A separate window has its own globals, so Rust copies the
 // playback state into these properties.
 export component PipWindow inherits Window {
-    title: "K-tune ミニプレイヤー";
+    title: @tr("K-tune ミニプレイヤー");
     icon: @image-url("../assets/icon.png");
     always-on-top: true;
     // No title bar: drag the background to move, the corner grip to resize.
@@ -2330,8 +2341,8 @@ export component PipWindow inherits Window {
             }
             VerticalLayout {
                 horizontal-stretch: 1; spacing: 2px * root.k; alignment: center;
-                Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 14px * root.k; font-weight: 700; overflow: elide; }
-                Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 12px * root.k; overflow: elide; }
+                Text { text: root.song == "" ? @tr("再生していません") : root.song; color: Theme.text; font-size: 14px * root.k; font-weight: 700; overflow: elide; }
+                Text { text: root.loading ? @tr("読み込み中…") : root.artist; color: Theme.subtext; font-size: 12px * root.k; overflow: elide; }
                 HorizontalLayout {
                     spacing: 4px * root.k;
                     IconButton { kind: IconKind.prev; size: 34px * root.k; clicked => { root.prev(); } }
@@ -2369,8 +2380,8 @@ export component PipWindow inherits Window {
         }
         VerticalLayout {
             horizontal-stretch: 1; min-width: 50px * root.ks; spacing: 1px * root.ks; alignment: center;
-            Text { text: root.song == "" ? "再生していません" : root.song; color: Theme.text; font-size: 13px * root.ks; font-weight: 700; overflow: elide; }
-            Text { text: root.loading ? "読み込み中…" : root.artist; color: Theme.subtext; font-size: 11px * root.ks; overflow: elide; }
+            Text { text: root.song == "" ? @tr("再生していません") : root.song; color: Theme.text; font-size: 13px * root.ks; font-weight: 700; overflow: elide; }
+            Text { text: root.loading ? @tr("読み込み中…") : root.artist; color: Theme.subtext; font-size: 11px * root.ks; overflow: elide; }
         }
         HorizontalLayout {
             alignment: center; spacing: 2px * root.ks;
