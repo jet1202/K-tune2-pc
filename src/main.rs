@@ -114,8 +114,16 @@ struct State {
     home_gen: u64,
 
     lists: [LazyList; LISTS],
+    /// Shown playlist in display order (sorted), and in YouTube Music's order.
     page_tracks: Vec<Track>,
+    page_orig: Vec<Track>,
+    page_editable: bool,
+    /// 0 = YouTube Music's order, see `sort_tracks`.
+    page_sort: i32,
     page_info: SavedPlaylist,
+    /// Song waiting for "add to playlist" (picker / new playlist dialog) and the picker's choices.
+    add_vid: String,
+    add_options: Vec<(String, String)>,
     page_req: u64,
     results: Vec<Track>,
     search_req: u64,
@@ -137,6 +145,8 @@ struct State {
     pending: HashSet<(String, u8)>,
     loudness: HashMap<String, Option<f64>>,
     loudness_req: HashSet<String>,
+    views: HashMap<String, Option<u64>>,
+    views_req: HashSet<String>,
     lyrics: HashMap<String, Option<lyrics::Lyrics>>,
     /// Start times of the shown synced lyrics lines, and the highlighted line.
     lyric_times: Vec<f64>,
@@ -493,6 +503,19 @@ fn detail_header(label: impl Into<String>) -> DetailItem {
     DetailItem { label: label.into().into(), value: "".into(), header: true }
 }
 
+/// 1234567 -> "1,234,567".
+fn group_digits(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn on_off(b: bool) -> String {
     if b { tr!("オン", "On") } else { tr!("オフ", "Off") }
 }
@@ -517,6 +540,19 @@ fn refresh_details(ui: &AppWindow) {
         if !t.duration.is_empty() {
             v.push(detail(tr!("長さ", "Length"), t.duration.clone()));
         }
+        v.push(detail(
+            tr!("再生回数", "Plays"),
+            match s.views.get(&t.video_id) {
+                Some(Some(n)) => tr!("{} 回", "{}", group_digits(*n)),
+                Some(None) => tr!("取得できませんでした", "Not available"),
+                None => {
+                    if s.views_req.insert(t.video_id.clone()) {
+                        let _ = s.api.send(ApiCmd::Views(t.video_id.clone()));
+                    }
+                    tr!("取得中…", "Loading…")
+                }
+            },
+        ));
         v.push(detail("URL", format!("https://music.youtube.com/watch?v={}", t.video_id)));
         if let Some(n) = s.now {
             v.push(detail(tr!("キュー", "Queue"), tr!("{} / {} 曲目", "{} of {}", n + 1, s.queue.len())));
@@ -591,7 +627,26 @@ fn refresh_details(ui: &AppWindow) {
         v.push(detail(tr!("キュー終了後", "After the queue"), [tr!("停止する", "Stop"), tr!("キューを繰り返す", "Repeat the queue"), tr!("おすすめの曲を再生", "Play recommended songs")][st.end_action.clamp(0, 2) as usize].clone()));
         v
     });
-    g.set_details(ModelRc::from(Rc::new(VecModel::from(rows))));
+    // Update the shown model in place: replacing it would scroll the panel back to the top
+    // (it is refreshed every 2 s while open).
+    let cur = g.get_details();
+    match cur.as_any().downcast_ref::<VecModel<DetailItem>>() {
+        Some(m) => {
+            for (i, r) in rows.iter().enumerate() {
+                if i < m.row_count() {
+                    if m.row_data(i).as_ref() != Some(r) {
+                        m.set_row_data(i, r.clone());
+                    }
+                } else {
+                    m.push(r.clone());
+                }
+            }
+            while m.row_count() > rows.len() {
+                m.remove(m.row_count() - 1);
+            }
+        }
+        None => g.set_details(ModelRc::from(Rc::new(VecModel::from(rows)))),
+    }
 }
 
 fn refresh_devices(ui: &AppWindow) {
@@ -1309,6 +1364,8 @@ fn open_playlist(ui: &AppWindow, id: &str, title: &str) {
     let pinned = with(|s| {
         s.page_req += 1;
         s.page_tracks.clear();
+        s.page_orig.clear();
+        s.page_editable = false;
         s.page_info = SavedPlaylist { id: id.into(), title: title.into(), ..Default::default() };
         let model = set_list(s, LIST_TRACKS, vec![], vec![], false);
         let _ = s.api.send(ApiCmd::LoadPlaylist { req: s.page_req, browse_id: id.to_string() });
@@ -1316,6 +1373,139 @@ fn open_playlist(ui: &AppWindow, id: &str, title: &str) {
     });
     g.set_pl_pinned(pinned.0);
     g.set_tracks(ModelRc::from(pinned.1));
+    g.set_pl_editable(false);
+    g.set_pl_reorder(false);
+}
+
+// ------------------------------------------------------------------ playlist editing
+
+/// "3:25" / "1:02:03" -> seconds (unknown sorts last).
+fn duration_secs(d: &str) -> u64 {
+    if d.is_empty() {
+        return u64::MAX;
+    }
+    d.split(':').fold(0, |acc, p| acc * 60 + p.trim().parse::<u64>().unwrap_or(0))
+}
+
+/// Display order: 0 = YouTube Music's, 1 = reversed, 2 = title, 3 = artist, 4 = album,
+/// 5 = shortest first, 6 = longest first. Ties keep YouTube Music's order.
+fn sort_tracks(tracks: &[Track], sort: i32) -> Vec<Track> {
+    let mut v = tracks.to_vec();
+    match sort {
+        1 => v.reverse(),
+        2 => v.sort_by_cached_key(|t| t.title.to_lowercase()),
+        3 => v.sort_by_cached_key(|t| t.artist.to_lowercase()),
+        4 => v.sort_by_cached_key(|t| (t.album.is_empty(), t.album.to_lowercase())),
+        5 => v.sort_by_key(|t| duration_secs(&t.duration)),
+        6 => v.sort_by_key(|t| std::cmp::Reverse(duration_secs(&t.duration).wrapping_add(1))),
+        _ => {}
+    }
+    v
+}
+
+/// Shows `page_orig` in the current sort order.
+fn show_page_tracks(ui: &AppWindow, keep_scroll: bool) {
+    let model = with(|s| {
+        s.page_tracks = sort_tracks(&s.page_orig, s.page_sort);
+        let items = s.page_tracks.iter().map(track_item).collect();
+        let thumbs = s.page_tracks.iter().map(|t| t.thumbs.clone()).collect();
+        set_list(s, LIST_TRACKS, items, thumbs, keep_scroll)
+    });
+    let g = ui.global::<AppState>();
+    g.set_tracks_keep_scroll(keep_scroll);
+    g.set_tracks(ModelRc::from(model));
+    g.set_tracks_keep_scroll(false);
+    g.set_pl_sort(with(|s| s.page_sort));
+}
+
+fn set_page_sort(ui: &AppWindow, sort: i32) {
+    with(|s| s.page_sort = sort.clamp(0, 6));
+    show_page_tracks(ui, false);
+}
+
+/// Manual reorder (drag) of the shown own playlist, sent to YouTube Music.
+fn playlist_move(ui: &AppWindow, from: usize, to: usize) {
+    let edit = with(|s| {
+        if !s.page_editable || s.page_sort != 0 || from >= s.page_orig.len() || to >= s.page_orig.len() || from == to {
+            return None;
+        }
+        let t = s.page_orig.remove(from);
+        s.page_orig.insert(to, t);
+        let set_id = s.page_orig[to].set_id.clone();
+        let before = s.page_orig.get(to + 1).map(|t| t.set_id.clone()).unwrap_or_default();
+        Some((s.page_info.id.clone(), set_id, before))
+    });
+    let Some((browse_id, set_id, before)) = edit else { return };
+    show_page_tracks(ui, true);
+    if set_id.is_empty() {
+        show_toast(ui, tr!("この曲は移動できません", "This song cannot be moved"));
+        return;
+    }
+    with(|s| {
+        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id, edits: vec![ytm::PlaylistEdit::Move { set_id, before }], done: String::new() });
+    });
+}
+
+/// Removes the song at `index` (display order) from the shown own playlist.
+fn playlist_remove(ui: &AppWindow, index: usize) {
+    let edit = with(|s| {
+        if !s.page_editable {
+            return None;
+        }
+        let t = s.page_tracks.get(index)?.clone();
+        if t.set_id.is_empty() {
+            return None;
+        }
+        s.page_orig.retain(|x| x.set_id != t.set_id);
+        Some((s.page_info.id.clone(), t))
+    });
+    let Some((browse_id, t)) = edit else { return };
+    show_page_tracks(ui, true);
+    let done = tr!("「{}」をプレイリストから削除しました", "Removed \"{}\" from the playlist", t.title);
+    with(|s| {
+        let edits = vec![ytm::PlaylistEdit::Remove { video_id: t.video_id.clone(), set_id: t.set_id.clone() }];
+        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id, edits, done });
+    });
+}
+
+/// Opens the "add to playlist" picker for a song.
+fn open_add_picker(ui: &AppWindow, t: &Track) {
+    with(|s| {
+        s.add_vid = t.video_id.clone();
+        s.add_options.clear();
+        let _ = s.api.send(ApiCmd::AddOptions { video_id: t.video_id.clone() });
+    });
+    let g = ui.global::<AppState>();
+    g.set_picker_items(ModelRc::default());
+    g.set_picker_error("".into());
+    g.set_picker_loading(true);
+    g.set_picker_open(true);
+}
+
+fn picker_pick(ui: &AppWindow, i: i32) {
+    let g = ui.global::<AppState>();
+    g.set_picker_open(false);
+    if i < 0 {
+        // New playlist with this song.
+        g.set_name_dialog_open(true);
+        return;
+    }
+    with(|s| {
+        let Some((id, title)) = s.add_options.get(i as usize).cloned() else { return };
+        let video_id = std::mem::take(&mut s.add_vid);
+        let done = tr!("「{title}」に追加しました", "Added to \"{title}\"");
+        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id: format!("VL{id}"), edits: vec![ytm::PlaylistEdit::Add { video_id }], done });
+    });
+}
+
+/// Reloads the shown playlist without leaving it (after songs were added elsewhere).
+fn reload_page(browse_id: &str) {
+    with(|s| {
+        if s.page_info.id == browse_id {
+            s.page_req += 1;
+            let _ = s.api.send(ApiCmd::LoadPlaylist { req: s.page_req, browse_id: browse_id.to_string() });
+        }
+    });
 }
 
 // ------------------------------------------------------------------ Discord / mini player / tray
@@ -1478,17 +1668,65 @@ fn toggle_pip(ui: &AppWindow) {
         close_later();
         slint::CloseRequestResponse::HideWindow
     });
+    let rect = with(|s| s.saved.settings.pip_rect);
+    if let Some([x, y, w, h]) = rect {
+        pip.window().set_size(slint::LogicalSize::new((w as f32).max(240.0), (h as f32).max(40.0)));
+        if on_screen(x, y) {
+            pip.window().set_position(slint::PhysicalPosition::new(x, y));
+        }
+    }
     let _ = pip.show();
+    if let Some([x, y, _, _]) = rect.filter(|r| on_screen(r[0], r[1])) {
+        // Some platforms place the window themselves when it is shown.
+        pip.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
     with(|s| s.pip = Some(pip));
     g.set_pip_open(true);
     sync_outputs(ui);
 }
 
 fn close_pip(ui: &AppWindow) {
+    remember_pip();
     if let Some(p) = with(|s| s.pip.take()) {
         let _ = p.hide();
     }
     ui.global::<AppState>().set_pip_open(false);
+}
+
+/// Stores where the open mini player is, so it opens there next time.
+fn remember_pip() {
+    let changed = with(|s| {
+        let Some(p) = &s.pip else { return false };
+        let win = p.window();
+        let pos = win.position();
+        let size = win.size().to_logical(win.scale_factor());
+        let rect = Some([pos.x, pos.y, size.width.round() as i32, size.height.round() as i32]);
+        let changed = s.saved.settings.pip_rect != rect;
+        s.saved.settings.pip_rect = rect;
+        changed
+    });
+    if changed {
+        schedule_save();
+    }
+}
+
+/// Whether a saved window position is still on one of the screens (monitors may be gone).
+fn on_screen(x: i32, y: i32) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSystemMetrics(index: i32) -> i32;
+        }
+        // SAFETY: plain metrics queries.
+        let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)) };
+        x >= vx - 50 && y >= vy - 20 && x < vx + vw - 60 && y < vy + vh - 40
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (x, y);
+        true
+    }
 }
 
 // ------------------------------------------------------------------ message handling
@@ -1633,15 +1871,17 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             let count = tr!("{} 曲", "{} songs", page.tracks.len());
             let subtitle = if page.subtitle.is_empty() {
                 count
-            } else if page.subtitle.contains(" 曲") || page.subtitle.contains(" song") {
+            } else if [" 曲", " トラック", " song", " track"].iter().any(|w| page.subtitle.contains(w)) {
                 page.subtitle.clone()
             } else {
                 format!("{} · {count}", page.subtitle)
             };
             let (model, header) = with(|s| {
-                let items = page.tracks.iter().map(track_item).collect();
-                let thumbs = page.tracks.iter().map(|t| t.thumbs.clone()).collect();
-                s.page_tracks = page.tracks.clone();
+                s.page_orig = page.tracks.clone();
+                s.page_editable = page.editable;
+                s.page_tracks = sort_tracks(&s.page_orig, s.page_sort);
+                let items = s.page_tracks.iter().map(track_item).collect();
+                let thumbs = s.page_tracks.iter().map(|t| t.thumbs.clone()).collect();
                 let model = set_list(s, LIST_TRACKS, items, thumbs, false);
                 let header = thumb_or_request(s, &page.thumbs, HEADER_THUMB, ThumbTarget::Header { gen: req });
                 // Remember it in "recently played playlists".
@@ -1650,7 +1890,8 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                     .unwrap_or_default();
                 s.page_info = SavedPlaylist { id: browse_id.clone(), title: title.clone(), subtitle: subtitle.clone(), thumb };
                 // "再生" usually follows: have the first song's stream ready (one yt-dlp run).
-                if let Some(t) = page.tracks.first() {
+                if let Some(t) = s.page_tracks.first().cloned() {
+                    let t = &t;
                     let key = (t.video_id.clone(), quality(s));
                     if cached_stream(s, &key.0).is_none() && s.pending.insert(key.clone()) {
                         s.resolver.request(&song_ref(t), key.1, false);
@@ -1659,6 +1900,11 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 (model, header)
             });
             g.set_tracks(ModelRc::from(model));
+            g.set_pl_editable(page.editable);
+            g.set_pl_sort(with(|s| s.page_sort));
+            if !page.editable {
+                g.set_pl_reorder(false);
+            }
             g.set_pl_title(title.into());
             g.set_pl_subtitle(subtitle.into());
             g.set_pl_thumb(header);
@@ -1718,6 +1964,50 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             if is_now {
                 show_lyrics(ui, lyrics.as_ref());
             }
+        }
+        UiMsg::PlaylistCreated { browse_id, title, open } => {
+            show_toast(ui, tr!("プレイリスト「{title}」を作成しました", "Created the playlist \"{title}\""));
+            if open {
+                open_playlist(ui, &browse_id, &title);
+            }
+        }
+        UiMsg::PlaylistDeleted { browse_id } => {
+            with(|s| s.saved.forget(&browse_id));
+            schedule_save();
+            refresh_sidebar(ui);
+            show_toast(ui, tr!("プレイリストを削除しました", "Deleted the playlist"));
+            if g.get_page() == 3 && g.get_pl_id() == browse_id.as_str() {
+                g.invoke_go(2);
+            }
+        }
+        UiMsg::PlaylistChanged { browse_id } => reload_page(&browse_id),
+        UiMsg::PlaylistEditFailed { browse_id, msg } => {
+            show_toast(ui, msg);
+            // Show what YouTube Music really has.
+            reload_page(&browse_id);
+        }
+        UiMsg::AddOptions { video_id, result } => {
+            if with(|s| s.add_vid != video_id) || !g.get_picker_open() {
+                return;
+            }
+            g.set_picker_loading(false);
+            match result {
+                Ok(list) => {
+                    let titles: Vec<SharedString> = list.iter().map(|(_, t)| t.as_str().into()).collect();
+                    with(|s| s.add_options = list);
+                    g.set_picker_items(ModelRc::from(Rc::new(VecModel::from(titles))));
+                }
+                Err(e) => g.set_picker_error(e.into()),
+            }
+        }
+        UiMsg::Views { video_id, views } => {
+            with(|s| {
+                s.views_req.remove(&video_id);
+                if s.views.len() > 500 {
+                    s.views.clear();
+                }
+                s.views.insert(video_id, views);
+            });
         }
         UiMsg::Loudness { video_id, db } => {
             with(|s| {
@@ -2269,7 +2559,12 @@ fn main() {
             home_gen: 0,
             lists: Default::default(),
             page_tracks: Vec::new(),
+            page_orig: Vec::new(),
+            page_editable: false,
+            page_sort: 0,
             page_info: SavedPlaylist::default(),
+            add_vid: String::new(),
+            add_options: Vec::new(),
             page_req: 0,
             results: Vec::new(),
             search_req: 0,
@@ -2286,6 +2581,8 @@ fn main() {
             pending: HashSet::new(),
             loudness: HashMap::new(),
             loudness_req: HashSet::new(),
+            views: HashMap::new(),
+            views_req: HashSet::new(),
             lyrics: HashMap::new(),
             lyric_times: Vec::new(),
             lyric_now: -1,
@@ -2323,7 +2620,7 @@ fn main() {
         w.unwrap().global::<AppState>().set_web_login(true);
         let (api, post) = with(|s| (s.api.clone(), s.post.clone()));
         post(UiMsg::Busy(true));
-        post(UiMsg::Status("ブラウザを起動しています…".into()));
+        post(UiMsg::Status(tr!("ブラウザを起動しています…", "Starting the browser…")));
         std::thread::spawn(move || {
             let status = |m: &str| post(UiMsg::Status(m.to_string()));
             match weblogin::login(&status) {
@@ -2425,7 +2722,7 @@ fn main() {
         });
         ui.global::<AppState>().set_pl_pinned(pinned);
         refresh_sidebar(&ui);
-        show_toast(&ui, if pinned { "ピン留めしました" } else { "ピン留めを解除しました" });
+        show_toast(&ui, if pinned { tr!("ピン留めしました", "Pinned") } else { tr!("ピン留めを解除しました", "Unpinned") });
     });
 
     let w = ui.as_weak();
@@ -2440,7 +2737,7 @@ fn main() {
                     0 => enqueue(&ui, vec![t], true),
                     1 => enqueue(&ui, vec![t], false),
                     2 => {
-                        show_toast(&ui, format!("ダウンロードを開始しました: {}", t.title));
+                        show_toast(&ui, tr!("ダウンロードを開始しました: {}", "Download started: {}", t.title));
                         worker::spawn_download(t, with(|s| s.post.clone()));
                     }
                     3 => {
@@ -2451,7 +2748,9 @@ fn main() {
                         g.set_info_url(format!("https://music.youtube.com/watch?v={}", t.video_id).into());
                         g.set_info_open(true);
                     }
-                    4 => queue_remove(&ui, index as usize),
+                    4 => open_add_picker(&ui, &t),
+                    5 if list == LIST_QUEUE as i32 => queue_remove(&ui, index as usize),
+                    5 if list == LIST_TRACKS as i32 => playlist_remove(&ui, index as usize),
                     _ => {}
                 }
             }
@@ -2464,6 +2763,12 @@ fn main() {
                         with(|s| shuffle(s, &mut tracks));
                         enqueue(&ui, tracks, false);
                     }
+                    // Reorder by dragging: always in YouTube Music's order.
+                    3 => {
+                        set_page_sort(&ui, 0);
+                        g.set_pl_reorder(true);
+                    }
+                    4 => g.set_confirm_delete_pl(true),
                     _ => {}
                 }
             }
@@ -2478,6 +2783,38 @@ fn main() {
             3 => set_device(&ui, action as usize),
             _ => {}
         }
+    });
+
+    let w = ui.as_weak();
+    g.on_set_pl_sort(move |i| set_page_sort(&w.unwrap(), i));
+    let w = ui.as_weak();
+    g.on_pl_move(move |from, to| playlist_move(&w.unwrap(), from.max(0) as usize, to.max(0) as usize));
+    let w = ui.as_weak();
+    g.on_picker_pick(move |i| picker_pick(&w.unwrap(), i));
+    let w = ui.as_weak();
+    g.on_new_playlist(move || {
+        with(|s| s.add_vid.clear());
+        w.unwrap().global::<AppState>().set_name_dialog_open(true);
+    });
+    let w = ui.as_weak();
+    g.on_create_playlist(move |title| {
+        let title = title.trim().to_string();
+        w.unwrap().global::<AppState>().set_name_dialog_open(false);
+        if title.is_empty() {
+            return;
+        }
+        with(|s| {
+            let vid = std::mem::take(&mut s.add_vid);
+            let video_ids: Vec<String> = if vid.is_empty() { Vec::new() } else { vec![vid] };
+            let open = video_ids.is_empty();
+            let _ = s.api.send(ApiCmd::PlaylistCreate { title, video_ids, open });
+        });
+    });
+    g.on_delete_playlist(move || {
+        with(|s| {
+            let browse_id = s.page_info.id.clone();
+            let _ = s.api.send(ApiCmd::PlaylistDelete { browse_id });
+        });
     });
 
     let w = ui.as_weak();
@@ -2692,7 +3029,7 @@ fn main() {
         #[cfg(not(windows))]
         let r = std::process::Command::new("xdg-open").arg(&dir).spawn();
         if r.is_err() {
-            show_toast(&w.unwrap(), format!("フォルダ: {}", dir.display()));
+            show_toast(&w.unwrap(), tr!("フォルダ: {}", "Folder: {}", dir.display()));
         }
     });
     let w = ui.as_weak();
@@ -2704,7 +3041,7 @@ fn main() {
             return;
         }
         if open_url(&url).is_err() {
-            show_toast(&w.unwrap(), format!("ブラウザで開いてください: {url}"));
+            show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}"));
         }
     });
     let w = ui.as_weak();
@@ -2742,7 +3079,7 @@ fn main() {
         let w = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(500), move || {
             if let Some(ui) = w.upgrade() {
-                show_toast(&ui, format!("{e}（再生は無効です）"));
+                show_toast(&ui, tr!("{e}（再生は無効です）", "{e} (playback is disabled)"));
             }
         });
     }
@@ -2816,6 +3153,7 @@ fn main() {
     #[cfg(windows)]
     drop(theme_timer);
     // Save first: nothing below may be allowed to lose the settings.
+    remember_pip();
     with(|s| s.saved.save());
     // Shutting down must never hang (Discord IPC, mpv, worker threads blocked on the network):
     // whatever is still running after a moment is cut off.

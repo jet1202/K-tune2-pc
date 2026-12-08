@@ -32,14 +32,44 @@ msgstr "Nothing found"
 msgid "ライブラリ"
 msgstr "Library"
 
+msgid "新しいプレイリスト"
+msgstr "New playlist"
+
 msgid "プレイリストがありません"
 msgstr "No playlists"
+
+msgid "左のつまみをドラッグして並べ替えます。YouTube Music にも反映されます。"
+msgstr "Drag the handles on the left to reorder. The new order is saved to YouTube Music too."
+
+msgid "完了"
+msgstr "Done"
 
 msgid "再生"
 msgstr "Play"
 
 msgid "シャッフル"
 msgstr "Shuffle"
+
+msgid "デフォルト"
+msgstr "Default"
+
+msgid "逆順"
+msgstr "Reversed"
+
+msgid "タイトル"
+msgstr "Title"
+
+msgid "アーティスト"
+msgstr "Artist"
+
+msgid "アルバム"
+msgstr "Album"
+
+msgid "短い順"
+msgstr "Shortest first"
+
+msgid "長い順"
+msgstr "Longest first"
 
 msgid "曲がありません"
 msgstr "No songs"
@@ -335,20 +365,23 @@ msgstr "Add to queue"
 msgid "曲の情報"
 msgstr "Song info"
 
+msgid "プレイリストに追加"
+msgstr "Add to playlist"
+
 msgid "キューから削除"
 msgstr "Remove from queue"
+
+msgid "このプレイリストから削除"
+msgstr "Remove from this playlist"
 
 msgid "再生キューに追加（シャッフル）"
 msgstr "Add to queue (shuffled)"
 
-msgid "タイトル"
-msgstr "Title"
+msgid "並び替え"
+msgstr "Reorder"
 
-msgid "アーティスト"
-msgstr "Artist"
-
-msgid "アルバム"
-msgstr "Album"
+msgid "プレイリストを削除"
+msgstr "Delete playlist"
 
 msgid "長さ"
 msgstr "Length"
@@ -364,6 +397,21 @@ msgstr "All {} songs in the queue are removed and playback stops."
 
 msgid "すべて削除"
 msgstr "Clear all"
+
+msgid "プレイリストの名前"
+msgstr "Playlist name"
+
+msgid "非公開のプレイリストとして YouTube Music に作成します。"
+msgstr "Created on YouTube Music as a private playlist."
+
+msgid "作成"
+msgstr "Create"
+
+msgid "プレイリスト「{}」を削除しますか？"
+msgstr "Delete the playlist \"{}\"?"
+
+msgid "YouTube Music からも削除され、元に戻せません。"
+msgstr "It is also deleted from YouTube Music and cannot be undone."
 
 msgid "起動中…"
 msgstr "Starting…"

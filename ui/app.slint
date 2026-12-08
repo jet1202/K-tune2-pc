@@ -126,6 +126,27 @@ export global AppState {
     in-out property <bool> pl-pinned;
     in-out property <[TrackItem]> tracks;
     in-out property <bool> tracks-loading: false;
+    // The user's own playlist (songs can be added / removed / moved, the playlist deleted).
+    in-out property <bool> pl-editable;
+    // Display order, see sort_tracks in main.rs; 0 = YouTube Music's order.
+    in-out property <int> pl-sort;
+    // Drag-to-reorder mode (sent to YouTube Music).
+    in-out property <bool> pl-reorder;
+    // The next `tracks` change is an edit of the same playlist: keep the scroll position.
+    in-out property <bool> tracks-keep-scroll;
+    callback set-pl-sort(int);
+    callback pl-move(int, int);
+    callback new-playlist();
+    callback create-playlist(string);
+    callback delete-playlist();
+    in-out property <bool> confirm-delete-pl;
+    in-out property <bool> name-dialog-open;
+    // "Add to playlist" picker.
+    in-out property <bool> picker-open;
+    in-out property <bool> picker-loading;
+    in-out property <[string]> picker-items;
+    in-out property <string> picker-error;
+    callback picker-pick(int);
 
     // search
     in-out property <string> query;
@@ -139,6 +160,8 @@ export global AppState {
     in-out property <int> queue-divider: -1;
     in-out property <int> drag-from: -1;
     in-out property <int> drag-to: -1;
+    // Which list the drag is in (2 = queue, 0 = playlist page), both can be visible.
+    in-out property <int> drag-list: -1;
 
     // player
     in-out property <bool> has-media: false;
@@ -519,6 +542,34 @@ component Avatar inherits Rectangle {
     }
 }
 
+// A one-line text that slowly scrolls to show its end when it does not fit: waits, scrolls,
+// waits, jumps back. Text that fits stays still (and costs no redraws).
+component Marquee inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color;
+    in property <length> font-size: 14px;
+    in property <int> font-weight: 400;
+    in property <TextHorizontalAlignment> align: left;
+    clip: true;
+    height: label.preferred-height;
+    property <length> overflow: max(0px, label.preferred-width - root.width);
+    property <duration> start;
+    changed text => { root.start = animation-tick(); }
+    property <float> scroll-ms: root.overflow / 40px * 1000;
+    property <float> cycle-ms: 2500 + root.scroll-ms + 1500;
+    property <float> t: root.overflow > 0 ? Math.mod((animation-tick() - root.start) / 1ms, root.cycle-ms) : 0;
+    label := Text {
+        x: root.overflow > 0 ? -(root.t < 2500 ? 0px : root.t < 2500 + root.scroll-ms ? (root.t - 2500) / root.scroll-ms * root.overflow : root.overflow) : 0px;
+        width: root.overflow > 0 ? self.preferred-width : root.width;
+        text: root.text;
+        color: root.text-color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        horizontal-alignment: root.overflow > 0 ? left : root.align;
+        vertical-alignment: center;
+    }
+}
+
 component SectionTitle inherits Text {
     font-size: 18px;
     font-weight: 700;
@@ -533,7 +584,12 @@ component TrackRow inherits Rectangle {
     in property <int> list;
     in property <bool> current;
     in property <bool> queue-mode;
+    // Shows a drag handle; a drop calls moved(from, to).
+    in property <bool> draggable;
+    in property <int> count;
     callback clicked();
+    callback moved(int, int);
+    property <bool> dragging: AppState.drag-list == root.list && AppState.drag-from >= 0;
     property <length> row-h: 56px;
     property <length> sep-h: root.queue-mode && root.item.divider ? 34px : 0px;
     height: root.row-h + root.sep-h;
@@ -560,34 +616,36 @@ component TrackRow inherits Rectangle {
     }
     HorizontalLayout {
         x: 0; y: root.sep-h; width: root.width; height: root.row-h;
-        opacity: root.queue-mode && AppState.drag-from == root.index ? 0.4 : 1;
+        opacity: root.dragging && AppState.drag-from == root.index ? 0.4 : 1;
         padding-left: 8px; padding-right: 4px; spacing: 10px;
-        if root.queue-mode: Rectangle {
+        if root.draggable: Rectangle {
             width: 28px;
             Icon { kind: IconKind.drag; tint: handle.has-hover || handle.pressed ? Theme.text : Theme.subtext; width: 18px; height: 18px; }
             handle := TouchArea {
                 mouse-cursor: move;
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) {
+                        AppState.drag-list = root.list;
                         AppState.drag-from = root.index;
                         AppState.drag-to = root.index;
-                    } else if (ev.kind == PointerEventKind.up && AppState.drag-from >= 0) {
+                    } else if (ev.kind == PointerEventKind.up && root.dragging) {
                         if (AppState.drag-from != AppState.drag-to) {
-                            AppState.queue-move(AppState.drag-from, AppState.drag-to);
+                            root.moved(AppState.drag-from, AppState.drag-to);
                         }
                         AppState.drag-from = -1;
                         AppState.drag-to = -1;
+                        AppState.drag-list = -1;
                     }
                 }
                 moved => {
-                    if (self.pressed && AppState.drag-from >= 0) {
-                        AppState.drag-to = max(0, min(AppState.queue.length - 1,
+                    if (self.pressed && root.dragging) {
+                        AppState.drag-to = max(0, min(root.count - 1,
                             root.index + round((self.mouse-y - self.pressed-y) / root.row-h)));
                     }
                 }
             }
         }
-        if !root.queue-mode: Rectangle {
+        if !root.draggable: Rectangle {
             width: 28px;
             if !root.current: Text {
                 text: root.index + 1; color: Theme.subtext; font-size: 12px;
@@ -629,8 +687,8 @@ component TrackRow inherits Rectangle {
             }
         }
     }
-    // Drop position indicator while reordering the queue.
-    if root.queue-mode && AppState.drag-from >= 0 && AppState.drag-to == root.index && AppState.drag-from != root.index: Rectangle {
+    // Drop position indicator while reordering.
+    if root.dragging && AppState.drag-to == root.index && AppState.drag-from != root.index: Rectangle {
         x: 0;
         y: AppState.drag-to > AppState.drag-from ? root.height - 2px : root.sep-h;
         width: root.width; height: 2px;
@@ -645,7 +703,8 @@ component TrackList inherits Rectangle {
     in property <string> empty-text;
     property <length> row-h: 56px;
     changed model => {
-        if (root.list != 2) {
+        // Queue changes and playlist reordering keep the scroll position.
+        if (root.list != 2 && !(root.list == 0 && AppState.tracks-keep-scroll)) {
             lv.content-y = 0;
         }
         root.report();
@@ -676,6 +735,11 @@ component TrackList inherits Rectangle {
             index: i;
             list: root.list;
             queue-mode: root.list == 2;
+            draggable: root.list == 2 || (root.list == 0 && AppState.pl-reorder);
+            count: root.model.length;
+            moved(a, b) => {
+                if (root.list == 2) { AppState.queue-move(a, b); } else { AppState.pl-move(a, b); }
+            }
             current: root.list == 2 ? i == AppState.queue-now : (AppState.has-media && t.vid == AppState.now-vid);
             clicked => { AppState.play-track(root.list, i); }
         }
@@ -859,6 +923,7 @@ component LibraryPage inherits Rectangle {
         HorizontalLayout {
             padding: 16px; padding-bottom: 4px;
             SectionTitle { text: @tr("ライブラリ"); horizontal-stretch: 1; vertical-alignment: center; }
+            IconButton { kind: IconKind.add; size: 34px; tip: @tr("新しいプレイリスト"); clicked => { AppState.new-playlist(); } }
             IconButton { kind: IconKind.refresh; size: 34px; clicked => { AppState.refresh(); } }
         }
         ListView {
@@ -890,7 +955,19 @@ component PlaylistPage inherits Rectangle {
                 }
                 Text { text: AppState.pl-subtitle; font-size: 12px; color: Theme.subtext; overflow: elide; }
                 Rectangle { height: 4px; }
-                HorizontalLayout {
+                if AppState.pl-reorder: HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: @tr("左のつまみをドラッグして並べ替えます。YouTube Music にも反映されます。");
+                        color: Theme.subtext; font-size: 12px; wrap: word-wrap; vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    PillButton {
+                        text: @tr("完了"); has-icon: false; primary: true;
+                        clicked => { AppState.pl-reorder = false; }
+                    }
+                }
+                if !AppState.pl-reorder: HorizontalLayout {
                     spacing: 8px; alignment: start;
                     PillButton { text: @tr("再生"); icon: IconKind.play; primary: true; clicked => { AppState.play-playlist(false); } }
                     PillButton { text: @tr("シャッフル"); icon: IconKind.shuffle; clicked => { AppState.play-playlist(true); } }
@@ -906,6 +983,13 @@ component PlaylistPage inherits Rectangle {
                             AppState.open-menu(1, 0, -1,
                                 self.absolute-position.x + self.width, self.absolute-position.y + self.height);
                         }
+                    }
+                    if !root.compact: Rectangle { horizontal-stretch: 1; }
+                    sort := ComboBox {
+                        width: root.compact ? 130px : 170px;
+                        model: [@tr("デフォルト"), @tr("逆順"), @tr("タイトル"), @tr("アーティスト"), @tr("アルバム"), @tr("短い順"), @tr("長い順")];
+                        current-index: AppState.pl-sort;
+                        selected => { AppState.set-pl-sort(self.current-index); }
                     }
                 }
             }
@@ -1359,15 +1443,16 @@ component CommentsPanel inherits Rectangle {
 
 component DetailsPanel inherits Rectangle {
     property <string> vid: AppState.now-vid;
-    changed vid => { AppState.want-lyrics(); AppState.want-details(); }
+    changed vid => { dlv.content-y = 0; AppState.want-lyrics(); AppState.want-details(); }
     init => { AppState.want-lyrics(); AppState.want-details(); }
-    // Stream format, lyrics and loudness arrive later; keep the values fresh.
+    // Stream format, lyrics and loudness arrive later; keep the values fresh (the model is
+    // updated in place, so the scroll position stays).
     Timer {
         interval: 2s;
         running: true;
         triggered => { AppState.want-details(); }
     }
-    ListView {
+    dlv := ListView {
         width: root.width; height: root.height;
         for d in AppState.details: HorizontalLayout {
             padding-left: 16px; padding-right: 16px;
@@ -1419,9 +1504,9 @@ component NowPlaying inherits Rectangle {
                 Art { width: root.art; height: root.art; border-radius: 10px; source: AppState.now-art; }
             }
             Rectangle { height: 6px; }
-            Text {
-                text: AppState.now-title; font-size: 22px; font-weight: 700; color: Theme.text;
-                horizontal-alignment: center; overflow: elide;
+            Marquee {
+                text: AppState.now-title; font-size: 22px; font-weight: 700; text-color: Theme.text;
+                align: center;
             }
             Text {
                 text: AppState.now-artist + (AppState.now-album != "" ? " • " + AppState.now-album : "");
@@ -1621,9 +1706,9 @@ component PlayerBar inherits Rectangle {
                 }
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1;
-                    Text {
+                    Marquee {
                         text: AppState.has-media ? AppState.now-title : @tr("再生していません");
-                        color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide;
+                        text-color: Theme.text; font-size: 14px; font-weight: 600;
                     }
                     Text {
                         text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
@@ -1733,7 +1818,7 @@ component MiniPlayer inherits Rectangle {
         }
         VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
-            Text { text: AppState.now-title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+            Marquee { text: AppState.now-title; text-color: Theme.text; font-size: 14px; font-weight: 600; }
             Text {
                 text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
                 color: Theme.subtext; font-size: 12px; overflow: elide;
@@ -1833,9 +1918,9 @@ component FullPlayer inherits Rectangle {
         }
         VerticalLayout {
             spacing: 6px;
-            Text {
-                text: AppState.now-title; font-size: 22px; font-weight: 700; color: Theme.text;
-                overflow: elide; horizontal-alignment: center;
+            Marquee {
+                text: AppState.now-title; font-size: 22px; font-weight: 700; text-color: Theme.text;
+                align: center;
             }
             Text {
                 text: AppState.media-loading ? @tr("読み込み中…") : AppState.now-artist;
@@ -2068,9 +2153,13 @@ component MenuRow inherits Rectangle {
 component Menu inherits Rectangle {
     property <[string]> items:
         AppState.menu-kind == 0 ? (AppState.menu-list == 2
-            ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報"), @tr("キューから削除")]
-            : [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報")]) :
-        AppState.menu-kind == 1 ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）")] :
+            ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報"), @tr("プレイリストに追加"), @tr("キューから削除")]
+            : AppState.menu-list == 0 && AppState.pl-editable
+            ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報"), @tr("プレイリストに追加"), @tr("このプレイリストから削除")]
+            : [@tr("次に再生"), @tr("再生キューに追加"), @tr("ダウンロード"), @tr("曲の情報"), @tr("プレイリストに追加")]) :
+        AppState.menu-kind == 1 ? (AppState.pl-editable
+            ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）"), @tr("並び替え"), @tr("プレイリストを削除")]
+            : [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）")]) :
         AppState.menu-kind == 2 ? [@tr("アカウントを追加"), @tr("アカウントの管理"), @tr("設定")] :
         AppState.devices;
     property <length> w: AppState.menu-kind == 3 ? min(root.width - 16px, 340px) : 240px;
@@ -2176,6 +2265,86 @@ component ConfirmClearDialog inherits Rectangle {
     }
 }
 
+component Dialog inherits Rectangle {
+    in property <string> title;
+    callback dismiss();
+    background: #00000099;
+    TouchArea { clicked => { root.dismiss(); } }
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.dismiss(); return accept; }
+            reject
+        }
+        init => { self.focus(); }
+    }
+    Rectangle {
+        width: min(420px, root.width - 32px);
+        height: min(lay.preferred-height, root.height - 32px);
+        background: Theme.surface;
+        border-radius: 12px;
+        clip: true;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px; spacing: 12px;
+            Text { text: root.title; font-size: 17px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            @children
+        }
+    }
+}
+
+// "Add to playlist": the user's playlists, plus a new one.
+component PlaylistPicker inherits Dialog {
+    title: @tr("プレイリストに追加");
+    dismiss => { AppState.picker-open = false; }
+    MenuRow { text: "＋ " + @tr("新しいプレイリスト"); clicked => { AppState.picker-pick(-1); } }
+    if AppState.picker-loading: Text { text: @tr("読み込み中…"); color: Theme.subtext; }
+    if AppState.picker-error != "": Text { text: AppState.picker-error; color: Theme.accent; wrap: word-wrap; }
+    Flickable {
+        height: min(AppState.picker-items.length * 40px, 320px);
+        content-height: AppState.picker-items.length * 40px;
+        VerticalLayout {
+            for p[i] in AppState.picker-items: MenuRow { text: p; clicked => { AppState.picker-pick(i); } }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        PillButton { text: @tr("キャンセル"); has-icon: false; clicked => { AppState.picker-open = false; } }
+    }
+}
+
+component NamePlaylistDialog inherits Dialog {
+    title: @tr("新しいプレイリスト");
+    dismiss => { AppState.name-dialog-open = false; }
+    name := LineEdit {
+        placeholder-text: @tr("プレイリストの名前");
+        accepted => { AppState.create-playlist(self.text); }
+        init => { self.focus(); }
+    }
+    Text { text: @tr("非公開のプレイリストとして YouTube Music に作成します。"); color: Theme.subtext; font-size: 12px; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        PillButton { text: @tr("キャンセル"); has-icon: false; clicked => { AppState.name-dialog-open = false; } }
+        PillButton {
+            text: @tr("作成"); has-icon: false; primary: true;
+            clicked => { AppState.create-playlist(name.text); }
+        }
+    }
+}
+
+component ConfirmDeletePlaylistDialog inherits Dialog {
+    title: @tr("プレイリスト「{}」を削除しますか？", AppState.pl-title);
+    dismiss => { AppState.confirm-delete-pl = false; }
+    Text { text: @tr("YouTube Music からも削除され、元に戻せません。"); color: Theme.subtext; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end; spacing: 8px;
+        PillButton { text: @tr("キャンセル"); has-icon: false; clicked => { AppState.confirm-delete-pl = false; } }
+        PillButton {
+            text: @tr("削除"); icon: IconKind.delete; primary: true;
+            clicked => { AppState.confirm-delete-pl = false; AppState.delete-playlist(); }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ window
 
 export component AppWindow inherits Window {
@@ -2239,6 +2408,9 @@ export component AppWindow inherits Window {
     if AppState.menu-open: Menu { x: 0; y: 0; width: root.width; height: root.height; }
     if AppState.info-open: InfoDialog { x: 0; y: 0; width: root.width; height: root.height; }
     if AppState.confirm-clear: ConfirmClearDialog { x: 0; y: 0; width: root.width; height: root.height; }
+    if AppState.picker-open: PlaylistPicker { x: 0; y: 0; width: root.width; height: root.height; }
+    if AppState.name-dialog-open: NamePlaylistDialog { x: 0; y: 0; width: root.width; height: root.height; }
+    if AppState.confirm-delete-pl: ConfirmDeletePlaylistDialog { x: 0; y: 0; width: root.width; height: root.height; }
 
     if AppState.toast != "": Rectangle {
         width: min(root.width - 32px, toast-text.preferred-width + 32px);
@@ -2341,7 +2513,7 @@ export component PipWindow inherits Window {
             }
             VerticalLayout {
                 horizontal-stretch: 1; spacing: 2px * root.k; alignment: center;
-                Text { text: root.song == "" ? @tr("再生していません") : root.song; color: Theme.text; font-size: 14px * root.k; font-weight: 700; overflow: elide; }
+                Marquee { text: root.song == "" ? @tr("再生していません") : root.song; text-color: Theme.text; font-size: 14px * root.k; font-weight: 700; }
                 Text { text: root.loading ? @tr("読み込み中…") : root.artist; color: Theme.subtext; font-size: 12px * root.k; overflow: elide; }
                 HorizontalLayout {
                     spacing: 4px * root.k;
@@ -2380,7 +2552,7 @@ export component PipWindow inherits Window {
         }
         VerticalLayout {
             horizontal-stretch: 1; min-width: 50px * root.ks; spacing: 1px * root.ks; alignment: center;
-            Text { text: root.song == "" ? @tr("再生していません") : root.song; color: Theme.text; font-size: 13px * root.ks; font-weight: 700; overflow: elide; }
+            Marquee { text: root.song == "" ? @tr("再生していません") : root.song; text-color: Theme.text; font-size: 13px * root.ks; font-weight: 700; }
             Text { text: root.loading ? @tr("読み込み中…") : root.artist; color: Theme.subtext; font-size: 11px * root.ks; overflow: elide; }
         }
         HorizontalLayout {

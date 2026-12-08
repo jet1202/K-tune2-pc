@@ -25,6 +25,15 @@ pub enum ApiCmd {
     Search { req: u64, query: String },
     Radio { seed: u64, video_id: String },
     Loudness(String),
+    /// View count (and loudness) of a song for the details panel.
+    Views(String),
+    /// New private playlist (optionally with songs); `open` shows it afterwards.
+    PlaylistCreate { title: String, video_ids: Vec<String>, open: bool },
+    PlaylistDelete { browse_id: String },
+    /// Edits a playlist on YouTube Music; `done` is shown as a toast when it worked.
+    PlaylistEdit { browse_id: String, edits: Vec<crate::ytm::PlaylistEdit>, done: String },
+    /// The user's playlists a song can be added to.
+    AddOptions { video_id: String },
 }
 
 pub enum MpvMsg {
@@ -62,6 +71,13 @@ pub enum UiMsg {
     Radio { seed: u64, tracks: Vec<Track> },
     Lyrics { video_id: String, lyrics: Option<crate::lyrics::Lyrics> },
     Loudness { video_id: String, db: Option<f64> },
+    Views { video_id: String, views: Option<u64> },
+    PlaylistCreated { browse_id: String, title: String, open: bool },
+    PlaylistDeleted { browse_id: String },
+    PlaylistChanged { browse_id: String },
+    /// An edit was refused: the shown playlist may differ from YouTube Music now.
+    PlaylistEditFailed { browse_id: String, msg: String },
+    AddOptions { video_id: String, result: Result<Vec<(String, String)>, String> },
     Comments { video_id: String, result: Result<Vec<Comment>, String> },
     Thumb { target: ThumbTarget, url: String, buf: SharedPixelBuffer<Rgba8Pixel> },
     ThumbSkipped(ThumbTarget),
@@ -373,6 +389,52 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                             post(UiMsg::LoggedIn { name, accounts: accounts.clone() });
                         }
                     }
+                    ApiCmd::PlaylistCreate { title, video_ids, open } => {
+                        let Some(c) = &client else { continue };
+                        match c.create_playlist(&title, &video_ids) {
+                            Ok(id) => {
+                                post(UiMsg::PlaylistCreated { browse_id: format!("VL{id}"), title, open });
+                                if let Ok(p) = c.library_playlists() {
+                                    post(UiMsg::Library(p));
+                                }
+                            }
+                            Err(e) => post(UiMsg::Toast(e)),
+                        }
+                    }
+                    ApiCmd::PlaylistDelete { browse_id } => {
+                        let Some(c) = &client else { continue };
+                        match c.delete_playlist(&browse_id) {
+                            Ok(()) => {
+                                post(UiMsg::PlaylistDeleted { browse_id });
+                                if let Ok(p) = c.library_playlists() {
+                                    post(UiMsg::Library(p));
+                                }
+                            }
+                            Err(e) => post(UiMsg::Toast(tr!("プレイリストを削除できませんでした: {e}", "Could not delete the playlist: {e}"))),
+                        }
+                    }
+                    ApiCmd::PlaylistEdit { browse_id, edits, done } => {
+                        let Some(c) = &client else { continue };
+                        match c.edit_playlist(&browse_id, &edits) {
+                            Ok(()) => {
+                                if !done.is_empty() {
+                                    post(UiMsg::Toast(done));
+                                }
+                                // Added songs get their entry ids from YouTube: reload if shown.
+                                if edits.iter().any(|e| matches!(e, crate::ytm::PlaylistEdit::Add { .. })) {
+                                    post(UiMsg::PlaylistChanged { browse_id });
+                                }
+                            }
+                            Err(msg) => post(UiMsg::PlaylistEditFailed { browse_id, msg }),
+                        }
+                    }
+                    ApiCmd::AddOptions { video_id } => {
+                        let result = match &client {
+                            Some(c) => c.add_to_playlist_options(&video_id),
+                            None => Err(tr!("ログインが必要です", "You need to log in")),
+                        };
+                        post(UiMsg::AddOptions { video_id, result });
+                    }
                     ApiCmd::LoadLibrary => {
                         if let Some(c) = &client {
                             match c.library_playlists() {
@@ -411,8 +473,9 @@ pub fn spawn(rx: Receiver<ApiCmd>, post: Poster) {
                         let tracks = c.radio(&video_id).unwrap_or_default();
                         post(UiMsg::Radio { seed, tracks });
                     }
-                    ApiCmd::Loudness(video_id) => {
-                        let db = client.as_ref().and_then(|c| c.loudness(&video_id));
+                    ApiCmd::Loudness(video_id) | ApiCmd::Views(video_id) => {
+                        let (db, views) = client.as_ref().map(|c| c.player_info(&video_id)).unwrap_or((None, None));
+                        post(UiMsg::Views { video_id: video_id.clone(), views });
                         post(UiMsg::Loudness { video_id, db });
                     }
                 }

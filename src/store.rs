@@ -38,6 +38,8 @@ pub struct Settings {
     /// mpv audio-device name ("auto" = system default).
     pub device: String,
     pub volume: f32,
+    /// Last mini player geometry: x, y (physical px), width, height (logical px).
+    pub pip_rect: Option<[i32; 4]>,
     /// After the last queued song: 0 = stop, 1 = repeat the queue, 2 = play similar songs.
     pub end_action: i32,
     pub repeat_one: bool,
@@ -128,6 +130,7 @@ impl Default for Settings {
             lyric_sources: default_lyric_sources(),
             prefer_synced: true,
             theme: 0,
+            pip_rect: None,
             language: 0,
             accent: ACCENTS[0].into(),
             seek: String::new(),
@@ -243,6 +246,12 @@ impl Saved {
 
     pub fn save(&self) {
         write_json(&state_path(), self);
+    }
+
+    /// Forgets a deleted playlist (recent and pinned).
+    pub fn forget(&mut self, id: &str) {
+        self.recent.retain(|p| p.id != id);
+        self.pinned.retain(|p| p.id != id);
     }
 
     pub fn add_recent(&mut self, p: SavedPlaylist) {

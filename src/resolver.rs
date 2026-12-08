@@ -168,7 +168,7 @@ fn resolve_song(song: &SongRef, quality: u8, tag: &str, ids: &[String], addons: 
                 let target = match song.audio {
                     Some(a) if a == want_audio => Some(song.video_id.clone()),
                     None if want_audio => Some(song.video_id.clone()),
-                    _ => Client::anonymous().find_version(&song.title, &song.artist, want_audio),
+                    _ => Client::anonymous().find_version(&song.title, &song.artist, song.duration, want_audio),
                 };
                 match target {
                     Some(vid) => resolve(&vid, quality, tag).map(|mut s| {

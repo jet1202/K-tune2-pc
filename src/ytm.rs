@@ -28,6 +28,90 @@ pub fn normalize(s: &str) -> String {
     out
 }
 
+/// Words that mark a different recording of a song (instrumental, live, remix, …).
+const VERSION_MARKS: &[&str] = &[
+    "instrumental", "inst", "off vocal", "offvocal", "karaoke", "acoustic", "unplugged", "remix", "live", "cover",
+    "sped up", "speed up", "slowed", "nightcore", "ver", "version", "tv size", "acapella", "a cappella", "8bit", "first take",
+    "インスト", "オフボーカル", "カラオケ", "アコースティック", "弾き語り", "リミックス", "ライブ", "カバー",
+];
+
+/// The version marks found in `s`. ASCII marks only count as whole words ("live" is not
+/// found in "olive").
+fn version_marks(s: &str) -> Vec<&'static str> {
+    let s = s.to_lowercase();
+    VERSION_MARKS
+        .iter()
+        .copied()
+        .filter(|m| {
+            if !m.is_ascii() {
+                return s.contains(m);
+            }
+            s.match_indices(m).any(|(i, _)| {
+                let before = s[..i].chars().next_back();
+                let after = s[i + m.len()..].chars().next();
+                let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+                !word(before) && !word(after)
+            })
+        })
+        .collect()
+}
+
+/// "3:05" / "1:02:03" → seconds (0 when unknown).
+fn parse_duration(s: &str) -> f64 {
+    let mut total = 0.0;
+    for part in s.trim().split(':') {
+        match part.parse::<f64>() {
+            Ok(n) => total = total * 60.0 + n,
+            Err(_) => return 0.0,
+        }
+    }
+    total
+}
+
+/// Picks the search result that is the same recording as `title` / `artist`: other
+/// versions (instrumental, live, …) and results of a clearly different length are left
+/// out, and exact matches win over partial ones.
+fn best_version(list: &[Track], title: &str, artist: &str, duration: f64, want_audio: bool) -> Option<String> {
+    let (nt, na) = (normalize(title), normalize(artist.split(['、', ',', '&']).next().unwrap_or(artist)));
+    if nt.is_empty() {
+        return None;
+    }
+    let own_marks = version_marks(title);
+    let mut best: Option<(i32, &Track)> = None;
+    for t in list.iter().take(8) {
+        let (tt, ta) = (normalize(&t.title), normalize(&t.artist));
+        let title_ok = tt.contains(&nt) || (!tt.is_empty() && nt.contains(&tt));
+        let artist_ok = na.is_empty() || ta.contains(&na) || (!ta.is_empty() && na.contains(&ta)) || tt.contains(&na);
+        if !title_ok || !artist_ok {
+            continue;
+        }
+        if version_marks(&t.title).iter().any(|m| !own_marks.contains(m)) {
+            continue; // e.g. "ハルカ (Acoustic Instrumental)" for "ハルカ"
+        }
+        let mut score = 0;
+        if tt == nt {
+            score += 3;
+        }
+        if !ta.is_empty() && ta == na {
+            score += 2;
+        }
+        let d = parse_duration(&t.duration);
+        if duration > 0.0 && d > 0.0 {
+            // A music video is often longer than the song (intro, outro), rarely shorter.
+            let (video, audio) = if want_audio { (duration, d) } else { (d, duration) };
+            let extra = video - audio;
+            if extra < -20.0 || extra > (audio * 0.4).max(90.0) {
+                continue;
+            }
+            score += if extra.abs() <= 5.0 { 3 } else if extra.abs() <= 20.0 { 1 } else { 0 };
+        }
+        if best.is_none_or(|(s, _)| score > s) {
+            best = Some((score, t));
+        }
+    }
+    best.map(|(_, t)| t.video_id.clone())
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Thumb {
     pub url: String,
@@ -52,6 +136,8 @@ pub struct Track {
     pub thumbs: Vec<Thumb>,
     /// Some(true) = song (official audio track), Some(false) = video (MV / upload), None = unknown.
     pub audio: Option<bool>,
+    /// Entry id inside a playlist (`playlistSetVideoId`), needed to move / remove it.
+    pub set_id: String,
 }
 
 /// A playlist or album page.
@@ -61,6 +147,17 @@ pub struct PlaylistPage {
     pub subtitle: String,
     pub thumbs: Vec<Thumb>,
     pub tracks: Vec<Track>,
+    /// The user's own playlist: songs can be added, removed and moved, the playlist deleted.
+    pub editable: bool,
+}
+
+/// One action of [`Client::edit_playlist`].
+#[derive(Clone, Debug)]
+pub enum PlaylistEdit {
+    Add { video_id: String },
+    Remove { video_id: String, set_id: String },
+    /// Moves the entry before `before` (another entry's set id), or to the end when empty.
+    Move { set_id: String, before: String },
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +300,7 @@ impl Client {
     pub fn playlist(&self, browse_id: &str) -> Result<PlaylistPage, String> {
         let first = self.post("browse", json!({ "browseId": browse_id }), "")?;
         let mut page = PlaylistPage::default();
+        page.editable = find_key(&first, "musicEditablePlaylistDetailHeaderRenderer").is_some();
         let hdr = find_key(&first, "musicResponsiveHeaderRenderer")
             .or_else(|| find_key(&first, "musicDetailHeaderRenderer"))
             .or_else(|| find_key(&first, "musicImmersiveHeaderRenderer"));
@@ -239,6 +337,61 @@ impl Client {
         Ok(page)
     }
 
+    /// Creates a private playlist (optionally with songs) and returns its id (without "VL").
+    pub fn create_playlist(&self, title: &str, video_ids: &[String]) -> Result<String, String> {
+        let mut body = json!({ "title": title, "description": "", "privacyStatus": "PRIVATE" });
+        if !video_ids.is_empty() {
+            body["videoIds"] = json!(video_ids);
+        }
+        let v = self.post("playlist/create", body, "")?;
+        v["playlistId"].as_str().map(str::to_string).ok_or_else(|| tr!("プレイリストを作成できませんでした", "Could not create the playlist"))
+    }
+
+    pub fn delete_playlist(&self, playlist_id: &str) -> Result<(), String> {
+        self.post("playlist/delete", json!({ "playlistId": plain_playlist_id(playlist_id) }), "")?;
+        Ok(())
+    }
+
+    pub fn edit_playlist(&self, playlist_id: &str, edits: &[PlaylistEdit]) -> Result<(), String> {
+        let actions: Vec<Value> = edits
+            .iter()
+            .map(|e| match e {
+                PlaylistEdit::Add { video_id } => {
+                    json!({ "action": "ACTION_ADD_VIDEO", "addedVideoId": video_id, "dedupeOption": "DEDUPE_OPTION_SKIP" })
+                }
+                PlaylistEdit::Remove { video_id, set_id } => {
+                    json!({ "action": "ACTION_REMOVE_VIDEO", "setVideoId": set_id, "removedVideoId": video_id })
+                }
+                PlaylistEdit::Move { set_id, before } => {
+                    let mut a = json!({ "action": "ACTION_MOVE_VIDEO_BEFORE", "setVideoId": set_id });
+                    if !before.is_empty() {
+                        a["movedSetVideoIdSuccessor"] = json!(before);
+                    }
+                    a
+                }
+            })
+            .collect();
+        let v = self.post("browse/edit_playlist", json!({ "playlistId": plain_playlist_id(playlist_id), "actions": actions }), "")?;
+        match v["status"].as_str() {
+            Some(s) if s.contains("SUCCEEDED") => Ok(()),
+            _ => Err(tr!("YouTube Music に反映できませんでした", "YouTube Music did not accept the change")),
+        }
+    }
+
+    /// The user's playlists a song can be added to: (id without "VL", title).
+    pub fn add_to_playlist_options(&self, video_id: &str) -> Result<Vec<(String, String)>, String> {
+        let v = self.post("playlist/get_add_to_playlist", json!({ "videoIds": [video_id] }), "")?;
+        let mut nodes = Vec::new();
+        collect_key(&v, "playlistAddToOptionRenderer", &mut nodes);
+        Ok(nodes
+            .into_iter()
+            .filter_map(|n| {
+                let id = n["playlistId"].as_str()?.to_string();
+                Some((id, runs_text(&n["title"])))
+            })
+            .collect())
+    }
+
     pub fn search_songs(&self, query: &str) -> Result<Vec<Track>, String> {
         let v = self.post("search", json!({ "query": query, "params": SEARCH_SONGS }), "")?;
         let mut tracks = Vec::new();
@@ -256,19 +409,13 @@ impl Client {
 
     /// The other version of a song: its official audio (`want_audio`) or its music video,
     /// found by searching "title artist" and matching title and artist loosely.
-    pub fn find_version(&self, title: &str, artist: &str, want_audio: bool) -> Option<String> {
+    /// The same song as the other kind (official audio ↔ music video), or None when no
+    /// search result is clearly the same recording. `duration` (seconds, 0 = unknown) is
+    /// the length of the version being played.
+    pub fn find_version(&self, title: &str, artist: &str, duration: f64, want_audio: bool) -> Option<String> {
         let q = format!("{title} {artist}");
         let list = if want_audio { self.search_songs(&q) } else { self.search_videos(&q) }.ok()?;
-        let (nt, na) = (normalize(title), normalize(artist.split(['、', ',', '&']).next().unwrap_or(artist)));
-        list.into_iter()
-            .take(6)
-            .find(|t| {
-                let (tt, ta) = (normalize(&t.title), normalize(&t.artist));
-                let title_ok = !nt.is_empty() && (tt.contains(&nt) || (nt.contains(&tt) && !tt.is_empty()));
-                let artist_ok = na.is_empty() || ta.contains(&na) || (na.contains(&ta) && !ta.is_empty()) || tt.contains(&na);
-                title_ok && artist_ok
-            })
-            .map(|t| t.video_id)
+        best_version(&list, title, artist, duration, want_audio)
     }
 
     /// Home feed shelves (first page plus a couple of continuations).
@@ -323,13 +470,13 @@ impl Client {
         Ok(find_key(&b, "musicDescriptionShelfRenderer").map(|d| (runs_text(&d["description"]), runs_text(&d["footer"]))))
     }
 
-    /// Loudness of the track relative to YouTube's reference level (dB). Requires login.
-    pub fn loudness(&self, video_id: &str) -> Option<f64> {
-        if self.sapisid.is_empty() {
-            return None;
-        }
-        let v = self.post("player", json!({ "videoId": video_id }), "").ok()?;
-        v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64()
+    /// From one `player` request: the loudness relative to YouTube's reference level (dB, only
+    /// with a login) and the view count.
+    pub fn player_info(&self, video_id: &str) -> (Option<f64>, Option<u64>) {
+        let Ok(v) = self.post("player", json!({ "videoId": video_id }), "") else { return (None, None) };
+        let db = if self.sapisid.is_empty() { None } else { v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64() };
+        let views = v["videoDetails"]["viewCount"].as_str().and_then(|s| s.parse().ok());
+        (db, views)
     }
 
     fn next_page(&self, v: &Value) -> Result<Option<Value>, String> {
@@ -517,6 +664,11 @@ fn thumbs_of(v: &Value) -> Vec<Thumb> {
 }
 
 /// Choose a thumbnail URL suitable for `size` px. Google image URLs are resized server side.
+/// "VLPL…" (browse id) -> "PL…" (playlist id).
+pub fn plain_playlist_id(id: &str) -> &str {
+    id.strip_prefix("VL").unwrap_or(id)
+}
+
 pub fn pick_thumb(thumbs: &[Thumb], size: u32) -> Option<String> {
     let best = thumbs
         .iter()
@@ -623,7 +775,8 @@ fn parse_track(r: &Value) -> Option<Track> {
     if album.is_empty() && parts.len() >= 2 {
         album = parts[1].to_string();
     }
-    Some(Track { video_id: video_id.to_string(), title, artist, album, duration, thumbs: thumbs_of(&r["thumbnail"]), audio: video_kind(r) })
+    let set_id = r["playlistItemData"]["playlistSetVideoId"].as_str().unwrap_or_default().to_string();
+    Some(Track { video_id: video_id.to_string(), title, artist, album, duration, thumbs: thumbs_of(&r["thumbnail"]), audio: video_kind(r), set_id })
 }
 
 /// Item of a "next"/radio panel.
@@ -647,6 +800,7 @@ fn parse_panel_item(n: &Value) -> Option<Track> {
         duration: runs_text(&n["lengthText"]),
         thumbs: thumbs_of(&n["thumbnail"]),
         audio: video_kind(n),
+        ..Default::default()
     })
 }
 
@@ -702,11 +856,53 @@ mod tests {
     #[ignore]
     fn live_find_version() {
         let c = Client::anonymous();
-        let mv = c.find_version("ライラック", "Mrs. GREEN APPLE", false);
-        let audio = c.find_version("ライラック", "Mrs. GREEN APPLE", true);
+        let mv = c.find_version("ライラック", "Mrs. GREEN APPLE", 0.0, false);
+        let audio = c.find_version("ライラック", "Mrs. GREEN APPLE", 0.0, true);
         let songs = c.search_songs("ライラック Mrs. GREEN APPLE").unwrap();
         println!("mv={mv:?} audio={audio:?} first song kind={:?}", songs.first().map(|t| (&t.video_id, t.audio)));
         assert!(mv.is_some() && audio.is_some() && mv != audio);
+        let haruka = c.find_version("ハルカ", "YOASOBI", 0.0, true).expect("ハルカ");
+        let titles: Vec<_> = c.search_songs("ハルカ YOASOBI").unwrap().into_iter().map(|t| (t.video_id, t.title)).collect();
+        println!("ハルカ → {haruka}; candidates {titles:?}");
+        let picked = &titles.iter().find(|t| t.0 == haruka).unwrap().1;
+        assert!(version_marks(picked).is_empty(), "picked {picked}");
+    }
+
+    fn track(id: &str, title: &str, artist: &str, duration: &str) -> Track {
+        Track { video_id: id.into(), title: title.into(), artist: artist.into(), duration: duration.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn version_marks_are_words() {
+        assert_eq!(version_marks("ハルカ (Acoustic Instrumental)"), vec!["instrumental", "acoustic"]);
+        assert_eq!(version_marks("Olive Delivery"), Vec::<&str>::new());
+        assert_eq!(version_marks("夜に駆ける (Inst.)"), vec!["inst"]);
+        assert_eq!(version_marks("群青 -THE FIRST TAKE-"), vec!["first take"]);
+        assert_eq!(version_marks("アイドル（カラオケ）"), vec!["カラオケ"]);
+        assert_eq!(parse_duration("4:04"), 244.0);
+        assert_eq!(parse_duration("1:02:03"), 3723.0);
+        assert_eq!(parse_duration(""), 0.0);
+    }
+
+    #[test]
+    fn best_version_skips_other_recordings() {
+        let list = vec![
+            track("inst", "ハルカ (Acoustic Instrumental)", "YOASOBI", "4:02"),
+            track("live", "ハルカ (Live)", "YOASOBI", "4:30"),
+            track("song", "ハルカ", "YOASOBI", "4:04"),
+        ];
+        // Looking for the official audio of a 4:40 music video.
+        assert_eq!(best_version(&list, "ハルカ", "YOASOBI", 280.0, true).as_deref(), Some("song"));
+        // Only other versions: keep playing what we have.
+        assert_eq!(best_version(&list[..2], "ハルカ", "YOASOBI", 280.0, true), None);
+        // A song that really is an instrumental may match an instrumental.
+        assert_eq!(best_version(&list, "ハルカ (Acoustic Instrumental)", "YOASOBI", 0.0, true).as_deref(), Some("inst"));
+        // Clearly different lengths are not the same recording.
+        let short = vec![track("tv", "ハルカ", "YOASOBI", "1:30")];
+        assert_eq!(best_version(&short, "ハルカ", "YOASOBI", 244.0, false), None);
+        // Exact title wins over a partial match listed first.
+        let partial = vec![track("a", "ハルカ 2", "YOASOBI", "4:04"), track("b", "ハルカ", "YOASOBI", "4:04")];
+        assert_eq!(best_version(&partial, "ハルカ", "YOASOBI", 0.0, true).as_deref(), Some("b"));
     }
 
     #[test]
@@ -741,4 +937,42 @@ mod tests {
         let t = parse_panel_item(&v).unwrap();
         assert_eq!((t.artist.as_str(), t.album.as_str(), t.duration.as_str()), ("歌手", "", "3:23"));
     }
+
+    /// Creates a private test playlist on the logged-in account, adds, moves and removes songs,
+    /// then deletes it: `cargo test live_playlist_edit -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_playlist_edit() {
+        let accounts = crate::store::Accounts::load();
+        let jar = crate::auth::CookieJar::load_from(&crate::store::account_cookie_path(&accounts.active)).expect("logged in");
+        let c = Client::new(&jar).unwrap();
+        let ids = ["x8VYWazR5mE".to_string(), "ony539T074w".to_string()];
+        let pid = c.create_playlist("K-tune test (delete me)", &ids[..1]).expect("create");
+        println!("created {pid}");
+        // No panics before the playlist is deleted again.
+        let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("{what} failed")) };
+        let result = (|| -> Result<(), String> {
+            c.edit_playlist(&pid, &[PlaylistEdit::Add { video_id: ids[1].clone() }])?;
+            let page = c.playlist(&format!("VL{pid}"))?;
+            println!("editable={} tracks={:?}", page.editable, page.tracks.iter().map(|t| (&t.video_id, &t.set_id)).collect::<Vec<_>>());
+            check(page.editable && page.tracks.len() == 2 && page.tracks.iter().all(|t| !t.set_id.is_empty()), "add")?;
+            // Move the second song before the first.
+            c.edit_playlist(&pid, &[PlaylistEdit::Move { set_id: page.tracks[1].set_id.clone(), before: page.tracks[0].set_id.clone() }])?;
+            let moved = c.playlist(&format!("VL{pid}"))?;
+            check(moved.tracks.first().is_some_and(|t| t.video_id == ids[1]), "move")?;
+            let opts = c.add_to_playlist_options(&ids[0])?;
+            println!("options: {}", opts.len());
+            check(opts.iter().any(|o| o.0 == pid), "options")?;
+            let t = &moved.tracks[1];
+            c.edit_playlist(&pid, &[PlaylistEdit::Remove { video_id: t.video_id.clone(), set_id: t.set_id.clone() }])?;
+            check(c.playlist(&format!("VL{pid}"))?.tracks.len() == 1, "remove")?;
+            Ok(())
+        })();
+        c.delete_playlist(&pid).expect("delete");
+        println!("deleted {pid}");
+        result.unwrap();
+        let other = c.playlist("VLPLIyWtPwrYr7Yqqj0-n0Sc4tPlaYSfoeGS").unwrap();
+        assert!(!other.editable);
+    }
+
 }
