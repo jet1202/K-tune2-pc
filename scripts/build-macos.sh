@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Builds target/macos/K-tune.app and K-tune-<version>-macos-<arch>.dmg on a Mac.
 #
-#   brew install mpv dylibbundler librsvg
-#   bash scripts/build-macos.sh
+#   brew install dylibbundler librsvg
+#   micromamba create -p ~/mpv-conda -c conda-forge mpv     # libmpv for old macOS versions
+#   MPV_PREFIX=~/mpv-conda bash scripts/build-macos.sh
+#
+# Homebrew's mpv works too (no MPV_PREFIX), but Homebrew builds for the macOS it runs on,
+# so the app then only runs on that macOS version or newer. conda-forge builds for 10.13
+# (Intel) / 11.0 (Apple silicon). MIN_MACOS (default 11.0) is checked.
 #
 # The app is not signed with a Developer ID and not notarized (only the ad-hoc signature
 # Apple silicon needs to run code). After copying it to Applications:
@@ -13,6 +18,8 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH=$(uname -m) # arm64 / x86_64
 BREW=$(brew --prefix)
+MPV_LIB="${MPV_PREFIX:-$BREW}/lib"
+MIN_MACOS="${MIN_MACOS:-11.0}"
 OUT=target/macos
 APP=$OUT/K-tune.app
 NAME=K-tune-$VERSION-macos-$ARCH
@@ -28,13 +35,13 @@ MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release
 cp target/release/k-tune "$APP/Contents/MacOS/k-tune"
 
 echo "== libmpv and the libraries it needs"
-cp -L "$BREW/lib/libmpv.2.dylib" "$APP/Contents/Frameworks/"
+cp -L "$MPV_LIB/libmpv.2.dylib" "$APP/Contents/Frameworks/"
 chmod u+w "$APP/Contents/Frameworks/libmpv.2.dylib"
-# Its own id still names the Homebrew path (K-tune dlopens it by full path anyway).
+# Its own id still names the build path (K-tune dlopens it by full path anyway).
 install_name_tool -id @loader_path/libmpv.2.dylib "$APP/Contents/Frameworks/libmpv.2.dylib" 2>/dev/null
 # Copies every non-system dependency next to libmpv and points the references there.
 dylibbundler -b -of -x "$APP/Contents/Frameworks/libmpv.2.dylib" \
-    -d "$APP/Contents/Frameworks" -p @loader_path/ -s "$BREW/lib" </dev/null >"$TMP/dylibbundler.log" 2>&1 \
+    -d "$APP/Contents/Frameworks" -p @loader_path/ -s "$MPV_LIB" </dev/null >"$TMP/dylibbundler.log" 2>&1 \
     || { tail -40 "$TMP/dylibbundler.log" >&2; exit 1; }
 # dylibbundler rewrites every rpath to @loader_path/, but the Swift runtime (@rpath/libswift*)
 # lives in /usr/lib/swift on macOS.
@@ -43,8 +50,8 @@ for f in "$APP/Contents/Frameworks/"*.dylib; do
         install_name_tool -add_rpath /usr/lib/swift "$f" 2>/dev/null || true
     fi
 done
-if otool -L "$APP/Contents/Frameworks/"*.dylib | grep -E "^\s+($BREW|/usr/local|/opt/homebrew)/"; then
-    echo "error: a bundled library still points into Homebrew" >&2
+if otool -L "$APP/Contents/Frameworks/"*.dylib | grep -E "^\s+(${MPV_PREFIX:-$BREW}|$BREW|/usr/local|/opt/homebrew)/"; then
+    echo "error: a bundled library still points outside the app" >&2
     exit 1
 fi
 # The oldest macOS the bundle runs on is the highest minimum among its libraries (Homebrew
@@ -52,7 +59,15 @@ fi
 echo "minimum macOS per library:"
 for f in "$APP/Contents/MacOS/k-tune" "$APP/Contents/Frameworks/"*.dylib; do
     printf '  %-6s %s\n' "$(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')" "$(basename "$f")"
-done | sort -t. -k1,1nr -k2,2nr | head -8
+done | sort -t. -k1,1nr -k2,2nr >"$TMP/minos.txt"
+head -8 "$TMP/minos.txt"
+NEWEST=$(head -1 "$TMP/minos.txt" | awk '{print $1}')
+if [ "$(printf '%s
+%s
+' "$NEWEST" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
+    echo "error: the bundle needs macOS $NEWEST, more than MIN_MACOS=$MIN_MACOS" >&2
+    exit 1
+fi
 echo "bundled $(ls "$APP/Contents/Frameworks" | wc -l | tr -d ' ') libraries, $(du -sh "$APP/Contents/Frameworks" | cut -f1)"
 
 echo "== yt-dlp"
@@ -96,7 +111,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$VERSION</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>GPL-3.0</string>

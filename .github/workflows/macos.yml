@@ -18,15 +18,25 @@ jobs:
         include:
           - runner: macos-latest # Apple silicon
             arch: arm64
+            conda: osx-arm64
           - runner: macos-15-intel
             arch: x86_64
+            conda: osx-64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
       - name: Homebrew packages
-        run: brew install mpv dylibbundler librsvg
+        run: brew install dylibbundler librsvg
+
+      # Homebrew builds for the runner's macOS (15 / 26); conda-forge for 10.13 / 11.0.
+      - name: libmpv from conda-forge
+        run: |
+          curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/mpv" -c conda-forge mpv
+          ls "$RUNNER_TEMP/mpv/lib/" | grep -i mpv
+          echo "MPV_PREFIX=$RUNNER_TEMP/mpv" >> "$GITHUB_ENV"
 
       - name: Rust
         run: |
