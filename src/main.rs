@@ -2526,6 +2526,11 @@ fn main() {
             // Before any other thread exists.
             std::env::set_var("PATH", joined);
         }
+        // The bundled OpenSSL (used by ffmpeg in libmpv) looks for CA certificates where it
+        // was built; point it at the bundle macOS ships, or no stream URL can be opened.
+        if std::env::var_os("SSL_CERT_FILE").is_none() && std::path::Path::new("/etc/ssl/cert.pem").is_file() {
+            std::env::set_var("SSL_CERT_FILE", "/etc/ssl/cert.pem");
+        }
     }
     #[cfg(unix)]
     unsafe {
