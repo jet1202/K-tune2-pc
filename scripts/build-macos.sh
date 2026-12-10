@@ -85,6 +85,22 @@ fi
 chmod +x "$YT/yt-dlp"
 echo "yt-dlp $("$YT/yt-dlp" --version)"
 
+echo "== Deno (JavaScript for yt-dlp; K-tune puts this folder on its PATH)"
+DENO="$APP/Contents/Resources/deno"
+DENO_ARCH=$([ "$ARCH" = arm64 ] && echo aarch64 || echo x86_64)
+mkdir -p "$DENO"
+curl -fsSL -o "$TMP/deno.zip" "https://github.com/denoland/deno/releases/latest/download/deno-$DENO_ARCH-apple-darwin.zip"
+unzip -q "$TMP/deno.zip" -d "$DENO"
+chmod +x "$DENO/deno"
+"$DENO/deno" --version | head -1
+curl -fsSL -o "$DENO/LICENSE.md" https://raw.githubusercontent.com/denoland/deno/main/LICENSE.md
+DENO_MIN=$(otool -l "$DENO/deno" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')
+echo "Deno needs macOS $DENO_MIN"
+if [ "$(printf '%s\n%s\n' "$DENO_MIN" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
+    echo "error: Deno needs macOS $DENO_MIN, more than MIN_MACOS=$MIN_MACOS" >&2
+    exit 1
+fi
+
 echo "== icon"
 ICONSET="$TMP/icon.iconset"
 mkdir "$ICONSET"
@@ -137,7 +153,7 @@ K-tune for macOS
 
      xattr -dr com.apple.quarantine /Applications/K-tune.app
 
-3. YouTube の処理に Deno が必要です: brew install deno
+YouTube の処理に使う Deno はアプリに同梱しています（別途インストール不要）。
 
 1. Drag K-tune.app into the Applications folder.
 2. This build is not notarized by Apple. Run this once in Terminal
@@ -145,7 +161,7 @@ K-tune for macOS
 
      xattr -dr com.apple.quarantine /Applications/K-tune.app
 
-3. Deno is needed for YouTube: brew install deno
+Deno (needed for YouTube) is included in the app; no separate install.
 EOF
 hdiutil create -volname "K-tune $VERSION" -srcfolder "$DMGROOT" -ov -format UDZO "$OUT/$NAME.dmg" >/dev/null
 ditto -c -k --keepParent "$APP" "$OUT/$NAME.app.zip"

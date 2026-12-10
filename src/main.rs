@@ -2508,6 +2508,10 @@ fn main() {
         if let Some(home) = dirs::home_dir() {
             extra.push(home.join(".deno").join("bin"));
         }
+        // The Deno bundled in K-tune.app (Contents/Resources/deno), used when none is installed.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("../Resources/deno"))) {
+            extra.push(dir);
+        }
         for p in extra {
             if !paths.contains(&p) {
                 paths.push(p);
