@@ -1,7 +1,7 @@
 name: macOS build
 
-# Builds the macOS app (Apple silicon) and keeps the .dmg / .app as workflow artifacts.
-# Not signed with a Developer ID and not notarized: see scripts/build-macos.sh.
+# Builds the macOS app for Apple silicon and Intel and keeps the .dmg / .app as workflow
+# artifacts. Not signed with a Developer ID and not notarized: see scripts/build-macos.sh.
 on:
   push:
     branches: [macos]
@@ -12,8 +12,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest # Apple silicon
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest # Apple silicon
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -35,13 +43,13 @@ jobs:
       - name: Upload the dmg
         uses: actions/upload-artifact@v4
         with:
-          name: K-tune-macos-arm64-dmg
+          name: K-tune-macos-${{ matrix.arch }}-dmg
           path: target/macos/*.dmg
           if-no-files-found: error
 
       - name: Upload the app
         uses: actions/upload-artifact@v4
         with:
-          name: K-tune-macos-arm64-app
+          name: K-tune-macos-${{ matrix.arch }}-app
           path: target/macos/*.app.zip
           if-no-files-found: error

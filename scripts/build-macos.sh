@@ -24,7 +24,7 @@ rm -rf "$OUT"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
 echo "== cargo build"
-cargo build --release
+MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release
 cp target/release/k-tune "$APP/Contents/MacOS/k-tune"
 
 echo "== libmpv and the libraries it needs"
@@ -47,6 +47,12 @@ if otool -L "$APP/Contents/Frameworks/"*.dylib | grep -E "^\s+($BREW|/usr/local|
     echo "error: a bundled library still points into Homebrew" >&2
     exit 1
 fi
+# The oldest macOS the bundle runs on is the highest minimum among its libraries (Homebrew
+# builds them for the macOS of the build machine).
+echo "minimum macOS per library:"
+for f in "$APP/Contents/MacOS/k-tune" "$APP/Contents/Frameworks/"*.dylib; do
+    printf '  %-6s %s\n' "$(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')" "$(basename "$f")"
+done | sort -t. -k1,1nr -k2,2nr | head -8
 echo "bundled $(ls "$APP/Contents/Frameworks" | wc -l | tr -d ' ') libraries, $(du -sh "$APP/Contents/Frameworks" | cut -f1)"
 
 echo "== yt-dlp"
