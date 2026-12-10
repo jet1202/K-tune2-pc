@@ -202,7 +202,9 @@ fn resolve_song(song: &SongRef, quality: u8, tag: &str, ids: &[String], addons: 
     if errors.is_empty() {
         Err(tr!("曲の取得元がすべてオフになっています（設定 → 曲の取得元）", "All song sources are turned off (Settings → Song sources)", "جميع مصادر الأغاني معطّلة (الإعدادات ← مصادر الأغاني)", "Ĉiuj kantfontoj estas malŝaltitaj (Agordoj → Kantfontoj)").into())
     } else {
-        Err(errors.join(" / "))
+        let e = errors.join(" / ");
+        eprintln!("resolve {}: {e}", song.video_id);
+        Err(e)
     }
 }
 

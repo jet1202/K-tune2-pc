@@ -49,7 +49,7 @@ jobs:
           cd "$RUNNER_TEMP/mpv-$V"
           export PATH="$P/bin:$PATH" PKG_CONFIG_PATH="$P/lib/pkgconfig"
           # conda's iconv.h renames iconv_open to libiconv_open: link the matching library.
-          export LDFLAGS="-L$P/lib -liconv"
+          export LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib -liconv"
           meson setup build --buildtype=release -Dlibmpv=true -Dcplayer=false \
               -Dcocoa=enabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
           ninja -C build

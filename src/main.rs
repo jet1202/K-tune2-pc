@@ -2348,6 +2348,11 @@ fn spawn_mpv_events(m: Arc<Mpv>, post: Poster) -> std::thread::JoinHandle<()> {
                         post(UiMsg::Toast(tr!("音声フィルターを初期化できませんでした（設定を確認してください）", "Could not set up the audio filters (check the settings)", "تعذّر إعداد مرشحات الصوت (تحقّق من الإعدادات)", "Ne eblis pretigi la sonfiltrilojn (kontrolu la agordojn)").into()));
                         continue;
                     }
+                    // Other mpv errors go to the terminal (seen when started from one).
+                    Event::Log { prefix, text } => {
+                        eprintln!("mpv {prefix}: {text}");
+                        continue;
+                    }
                     Event::Property { id, value } => match (id, value) {
                         (PROP_TIME, PropValue::Double(t)) => {
                             // Throttle UI updates to ~4 per second.
