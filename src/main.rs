@@ -11,7 +11,7 @@ mod resolver;
 mod single;
 mod store;
 mod thumbs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod tray;
 mod update;
 mod weblogin;
@@ -733,7 +733,7 @@ fn set_language(ui: &AppWindow) {
     push_sources(ui);
     refresh_devices(ui);
     refresh_details(ui);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     TRAY.with(|t| {
         if let Some(t) = &*t.borrow() {
             t.retranslate();
@@ -786,7 +786,16 @@ fn system_dark() -> bool {
     r != 0 || light == 0
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn system_dark() -> bool {
+    // "Dark" in dark mode; the key does not exist in light mode (the command fails).
+    std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleInterfaceStyle"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("dark"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_dark() -> bool {
     // GNOME and most desktops that follow the freedesktop "color-scheme" setting.
     let out = std::process::Command::new("gsettings")
@@ -887,7 +896,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_language_mode(st.language.clamp(0, 4));
     g.set_app_version(update::CURRENT.into());
     apply_theme(ui);
-    g.set_is_windows(cfg!(windows));
+    g.set_has_tray(cfg!(any(windows, target_os = "macos")));
     g.set_download_dir(worker::download_dir().display().to_string().into());
 }
 
@@ -1510,7 +1519,7 @@ fn reload_page(browse_id: &str) {
 
 // ------------------------------------------------------------------ Discord / mini player / tray
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 thread_local! {
     static TRAY: RefCell<Option<tray::Tray>> = const { RefCell::new(None) };
 }
@@ -1559,7 +1568,7 @@ fn sync_outputs(ui: &AppWindow) {
         }
     });
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     TRAY.with(|t| {
         if let Some(t) = t.borrow().as_ref() {
             t.set_playing(has.then_some(title.as_str()), paused);
@@ -1601,7 +1610,11 @@ fn open_url(url: &str) -> std::io::Result<std::process::Child> {
         // `explorer <url>` opens the default browser without a console window.
         std::process::Command::new("explorer").arg(url).spawn()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         std::process::Command::new("xdg-open").arg(url).spawn()
     }
@@ -2486,6 +2499,25 @@ bogus chain errors: {bad:?}");
 // ------------------------------------------------------------------ main
 
 fn main() {
+    // Apps started from the Finder get a minimal PATH: add Homebrew's, so yt-dlp finds Deno
+    // (and a Homebrew yt-dlp is found) like in a terminal.
+    #[cfg(target_os = "macos")]
+    {
+        let mut paths: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        let mut extra = vec![std::path::PathBuf::from("/opt/homebrew/bin"), std::path::PathBuf::from("/usr/local/bin")];
+        if let Some(home) = dirs::home_dir() {
+            extra.push(home.join(".deno").join("bin"));
+        }
+        for p in extra {
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            // Before any other thread exists.
+            std::env::set_var("PATH", joined);
+        }
+    }
     #[cfg(unix)]
     unsafe {
         // libmpv refuses to start with a non-C numeric locale.
@@ -3024,10 +3056,7 @@ fn main() {
     g.on_open_addons_folder(move || {
         let dir = addons::addons_dir();
         let _ = std::fs::create_dir_all(&dir);
-        #[cfg(windows)]
-        let r = std::process::Command::new("explorer").arg(&dir).spawn();
-        #[cfg(not(windows))]
-        let r = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        let r = open_url(&dir.to_string_lossy());
         if r.is_err() {
             show_toast(&w.unwrap(), tr!("フォルダ: {}", "Folder: {}", "المجلد: {}", "Dosierujo: {}", dir.display()));
         }
@@ -3087,9 +3116,11 @@ fn main() {
     let w = ui.as_weak();
     g.on_toggle_pip(move || toggle_pip(&w.unwrap()));
 
-    #[cfg(windows)]
-    {
+    #[cfg(any(windows, target_os = "macos"))]
+    let make_tray = {
         let w = ui.as_weak();
+        move || {
+        let w = w.clone();
         let t = tray::Tray::new(move |cmd| {
             let _ = w.upgrade_in_event_loop(move |ui| {
                 let g = ui.global::<AppState>();
@@ -3106,13 +3137,19 @@ fn main() {
             });
         });
         TRAY.with(|x| *x.borrow_mut() = t);
-    }
+        }
+    };
+    #[cfg(windows)]
+    make_tray();
+    // On macOS the menu bar item can only be created once the application is running.
+    #[cfg(target_os = "macos")]
+    slint::Timer::single_shot(Duration::ZERO, make_tray);
 
-    // The close button hides the window into the tray (Windows) or quits.
+    // The close button hides the window into the tray (Windows) / menu bar (macOS) or quits.
     ui.window().on_close_requested(move || {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let to_tray = with(|s| s.saved.settings.close_to_tray) && TRAY.with(|t| t.borrow().is_some());
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let to_tray = false;
         if !to_tray {
             let _ = slint::quit_event_loop();
@@ -3129,7 +3166,7 @@ fn main() {
     });
     // Follow the OS switching between light and dark (a registry read, so cheap; on Linux
     // only when the settings change, as it means starting gsettings).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let theme_timer = {
         let t = slint::Timer::default();
         let w = ui.as_weak();
@@ -3150,7 +3187,7 @@ fn main() {
     check_for_update(&ui);
     slint::run_event_loop_until_quit().expect("event loop failed");
     drop(sync_timer);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     drop(theme_timer);
     // Save first: nothing below may be allowed to lose the settings.
     remember_pip();
@@ -3162,7 +3199,7 @@ fn main() {
         std::process::exit(0);
     });
     let _ = ui.hide();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     TRAY.with(|t| *t.borrow_mut() = None);
     with(|s| {
         s.pip = None;

@@ -9,8 +9,9 @@ fn main() {
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint build failed");
 
     // Executable icon (Explorer, taskbar before the window sets its own).
+    // (`cfg(windows)` is the build machine here; the target decides whether there is an exe.)
     #[cfg(windows)]
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=assets/icon.ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");

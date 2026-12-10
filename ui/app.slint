@@ -211,7 +211,8 @@ export global AppState {
     in-out property <string> download-dir;
     in-out property <bool> discord: true;
     in-out property <bool> close-to-tray: true;
-    in-out property <bool> is-windows: false;
+    // Windows (notification area) and macOS (menu bar).
+    in-out property <bool> has-tray: false;
     in-out property <bool> pip-open: false;
     in-out property <[SourceItem]> stream-sources;
     in-out property <[SourceItem]> lyric-sources;
@@ -1243,7 +1244,7 @@ component SettingsPage inherits Rectangle {
                 }
                 Switch { checked <=> AppState.check-updates; toggled => { AppState.settings-changed(); } }
             }
-            if AppState.is-windows: SettingRow {
+            if AppState.has-tray: SettingRow {
                 title: @tr("× で閉じたときにトレイに格納する");
                 note: @tr("ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。");
                 Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }

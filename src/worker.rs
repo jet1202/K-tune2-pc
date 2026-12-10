@@ -99,6 +99,10 @@ pub fn ytdlp_path() -> PathBuf {
                 dirs.push(dir.join("lib").join("yt-dlp"));
                 dirs.push(dir.join("yt-dlp"));
                 dirs.push(dir.join("lib"));
+                // K-tune.app/Contents/MacOS/k-tune → K-tune.app/Contents/Resources/yt-dlp
+                if cfg!(target_os = "macos") {
+                    dirs.push(dir.join("..").join("Resources").join("yt-dlp"));
+                }
                 dirs.push(dir);
             }
             if cfg!(debug_assertions) {

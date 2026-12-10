@@ -87,9 +87,32 @@ fn system_lang() -> Lang {
     }
 }
 
-#[cfg(not(windows))]
+/// Apps started from the Finder have no `LANG`: the language list of System Settings is
+/// read instead ("(\n    \"ja-JP\",\n    \"en-JP\"\n)").
+#[cfg(target_os = "macos")]
+fn system_lang() -> Lang {
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let first = out
+        .split(|c: char| c == '(' || c == ')' || c == ',' || c.is_whitespace())
+        .map(|s| s.trim_matches('"'))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    lang_of_code(first)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_lang() -> Lang {
     let v = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default();
+    lang_of_code(&v)
+}
+
+/// "ja_JP.UTF-8" / "ja-JP" / "ar" … → the UI language (English for anything else).
+#[cfg_attr(windows, allow(dead_code))]
+fn lang_of_code(v: &str) -> Lang {
     if v.starts_with("ja") {
         Lang::Ja
     } else if v.starts_with("ar") {

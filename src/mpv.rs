@@ -101,6 +101,15 @@ fn candidates() -> Vec<PathBuf> {
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
         dirs.push(exe_dir.clone());
         dirs.push(exe_dir.join("lib"));
+        // K-tune.app/Contents/MacOS/k-tune → K-tune.app/Contents/Frameworks
+        if cfg!(target_os = "macos") {
+            dirs.push(exe_dir.join("..").join("Frameworks"));
+        }
+    }
+    if cfg!(target_os = "macos") {
+        // Homebrew (Apple silicon, Intel); dlopen does not search these by itself.
+        dirs.push(PathBuf::from("/opt/homebrew/lib"));
+        dirs.push(PathBuf::from("/usr/local/lib"));
     }
     if cfg!(debug_assertions) {
         dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib"));

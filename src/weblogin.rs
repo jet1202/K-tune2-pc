@@ -53,7 +53,21 @@ fn find_browser() -> Option<PathBuf> {
         c.sort_by_key(|p| ["chrome.exe", "msedge.exe", "brave.exe"].iter().position(|n| p.ends_with(n)));
         c.into_iter().find(|p| p.is_file())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let mut roots = vec![PathBuf::from("/Applications")];
+        if let Some(home) = dirs::home_dir() {
+            roots.push(home.join("Applications"));
+        }
+        let apps = [
+            "Google Chrome.app/Contents/MacOS/Google Chrome",
+            "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "Brave Browser.app/Contents/MacOS/Brave Browser",
+            "Chromium.app/Contents/MacOS/Chromium",
+        ];
+        apps.iter().flat_map(|a| roots.iter().map(move |r| r.join(a))).find(|p| p.is_file())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let path = std::env::var_os("PATH")?;
         for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"] {
@@ -76,7 +90,14 @@ fn profile_in_use(dir: &Path) -> bool {
         let lock = dir.join("lockfile");
         lock.exists() && std::fs::remove_file(&lock).is_err()
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        let Ok(target) = std::fs::read_link(dir.join("SingletonLock")) else { return false };
+        let pid = target.to_string_lossy().rsplit('-').next().and_then(|p| p.parse::<i32>().ok());
+        // SAFETY: signal 0 only checks that the process exists.
+        pid.is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = dir;
         false
@@ -114,6 +135,7 @@ impl Browser {
         cmd.arg(format!("--user-data-dir={}", profile.display()))
             // Without the last one Edge restarts itself as another process when started by an app.
             .args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--edge-skip-compat-layer-relaunch"])
+            .args(if cfg!(target_os = "macos") { &["--use-mock-keychain"][..] } else { &[] })
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -197,6 +219,11 @@ impl Browser {
             for w in windows_of(self.child.id()) {
                 w.close();
             }
+            #[cfg(unix)]
+            // SAFETY: our own child process, still running (checked above).
+            unsafe {
+                libc::kill(self.child.id() as i32, libc::SIGTERM);
+            }
         }
         if !self.wait_exit(Duration::from_secs(15)) {
             let _ = self.child.kill();
@@ -273,6 +300,56 @@ fn windows_of(pid: u32) -> Vec<Window> {
     f.out
 }
 
+/// Number of normal windows of a process. On macOS a browser keeps running after its last
+/// window is closed, so this is how the end of the sign-in is noticed.
+#[cfg(target_os = "macos")]
+fn window_count(pid: u32) -> usize {
+    use std::ffi::c_void;
+    type CFTypeRef = *const c_void;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+        static kCGWindowOwnerPID: CFTypeRef;
+        static kCGWindowLayer: CFTypeRef;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFArrayGetCount(array: CFTypeRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFTypeRef, index: isize) -> CFTypeRef;
+        fn CFDictionaryGetValue(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+        fn CFNumberGetValue(number: CFTypeRef, kind: isize, out: *mut c_void) -> u8;
+        fn CFRelease(cf: CFTypeRef);
+    }
+    const LIST_ALL: u32 = 0;
+    const EXCLUDE_DESKTOP: u32 = 1 << 4;
+    const SINT64: isize = 4; // kCFNumberSInt64Type
+    // SAFETY: CoreFoundation calls on the array we own until CFRelease; the dictionary
+    // values are borrowed from it and only read while it is alive.
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(LIST_ALL | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return 0;
+        }
+        let number = |dict: CFTypeRef, key: CFTypeRef| {
+            let v = CFDictionaryGetValue(dict, key);
+            let mut n: i64 = -1;
+            if !v.is_null() {
+                CFNumberGetValue(v, SINT64, &mut n as *mut i64 as *mut c_void);
+            }
+            n
+        };
+        let mut count = 0;
+        for i in 0..CFArrayGetCount(list) {
+            let w = CFArrayGetValueAtIndex(list, i);
+            if number(w, kCGWindowOwnerPID) == pid as i64 && number(w, kCGWindowLayer) == 0 {
+                count += 1;
+            }
+        }
+        CFRelease(list);
+        count
+    }
+}
+
 fn to_jar(cookies: &Value) -> CookieJar {
     let mut jar = CookieJar::default();
     for c in cookies.as_array().into_iter().flatten() {
@@ -315,9 +392,13 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
 
     // 1. A plain browser window for the user to sign in.
     let mut b = Browser::launch(&exe, &profile.0, &["--new-window", start_url])?;
+    // Without window titles (macOS) the end of the sign-in is the user closing the window.
+    #[cfg(not(windows))]
+    status(&tr!("開いたブラウザで Google アカウントにログインし、YouTube Music の画面が出たらブラウザを閉じてください。閉じると取り込みます。", "Log in with your Google account in the browser that opened, and close the browser once YouTube Music appears. The login is picked up when it closes.", "سجّل الدخول بحساب Google في المتصفح الذي فُتح، ثم أغلق المتصفح عند ظهور YouTube Music. يُلتقط تسجيل الدخول عند إغلاقه.", "Ensalutu per via Google-konto en la malfermita retumilo kaj fermu la retumilon, kiam YouTube Music aperas. La ensaluto estas prenata, kiam ĝi fermiĝas."));
+    #[cfg(windows)]
     status(&tr!("開いたブラウザで Google アカウントにログインしてください。YouTube Music の画面になると自動で取り込みます（ならないときは、ログイン後にブラウザを閉じてください）。", "Log in with your Google account in the browser that opened. The login is picked up automatically once YouTube Music appears (if it is not, close the browser after logging in).", "سجّل الدخول بحساب Google في المتصفح الذي فُتح. يُلتقط تسجيل الدخول تلقائيًا عند ظهور YouTube Music (وإن لم يحدث ذلك، أغلق المتصفح بعد تسجيل الدخول).", "Ensalutu per via Google-konto en la malfermita retumilo. La ensaluto estas prenata aŭtomate, kiam YouTube Music aperas (se ne, fermu la retumilon post la ensaluto)."));
     let t = Instant::now();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let mut no_window_since: Option<Instant> = None;
     let mut relaunched = false;
     loop {
@@ -357,6 +438,18 @@ fn run(status: &dyn Fn(&str), start_url: &str) -> Result<CookieJar, String> {
             if wins.is_empty() {
                 let since = *no_window_since.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(5) && t.elapsed() > Duration::from_secs(10) {
+                    break;
+                }
+            } else {
+                no_window_since = None;
+            }
+        }
+        // The window was closed; the browser keeps running without windows on macOS.
+        #[cfg(target_os = "macos")]
+        {
+            if window_count(b.child.id()) == 0 {
+                let since = *no_window_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(3) && t.elapsed() > Duration::from_secs(10) {
                     break;
                 }
             } else {
