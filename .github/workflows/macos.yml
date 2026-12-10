@@ -19,11 +19,11 @@ jobs:
           - runner: macos-latest # Apple silicon
             arch: arm64
             conda: osx-arm64
-            min_macos: "12.0" # conda-forge ffmpeg (OpenVINO)
+            min_macos: "12.0" # conda-forge ffmpeg (OpenVINO), bundled Deno
           - runner: macos-15-intel
             arch: x86_64
             conda: osx-64
-            min_macos: "11.0"
+            min_macos: "12.0" # bundled Deno
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
