@@ -19,9 +19,11 @@ jobs:
           - runner: macos-latest # Apple silicon
             arch: arm64
             conda: osx-arm64
+            min_macos: "12.0" # conda-forge ffmpeg (OpenVINO)
           - runner: macos-15-intel
             arch: x86_64
             conda: osx-64
+            min_macos: "11.0"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -49,6 +51,8 @@ jobs:
 
       - name: Build K-tune.app and the dmg
         run: bash scripts/build-macos.sh
+        env:
+          MIN_MACOS: ${{ matrix.min_macos }}
 
       - name: Upload the dmg
         uses: actions/upload-artifact@v4
