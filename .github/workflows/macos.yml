@@ -1,0 +1,47 @@
+name: macOS build
+
+# Builds the macOS app (Apple silicon) and keeps the .dmg / .app as workflow artifacts.
+# Not signed with a Developer ID and not notarized: see scripts/build-macos.sh.
+on:
+  push:
+    branches: [macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Homebrew packages
+        run: brew install mpv dylibbundler librsvg
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustc --version
+
+      - name: Tests
+        run: cargo test
+
+      - name: Build K-tune.app and the dmg
+        run: bash scripts/build-macos.sh
+
+      - name: Upload the dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-tune-macos-arm64-dmg
+          path: target/macos/*.dmg
+          if-no-files-found: error
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-tune-macos-arm64-app
+          path: target/macos/*.app.zip
+          if-no-files-found: error
