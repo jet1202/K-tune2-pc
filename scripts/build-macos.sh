@@ -37,6 +37,12 @@ cp target/release/k-tune "$APP/Contents/MacOS/k-tune"
 echo "== libmpv and the libraries it needs"
 cp -L "$MPV_LIB/libmpv.2.dylib" "$APP/Contents/Frameworks/"
 chmod u+w "$APP/Contents/Frameworks/libmpv.2.dylib"
+# Symbols left for dyld to find anywhere ("-undefined dynamic_lookup") abort when called if
+# nothing provides them, which only shows on the user's Mac.
+if nm -m "$APP/Contents/Frameworks/libmpv.2.dylib" | grep "dynamically looked up"; then
+    echo "error: libmpv has unresolved symbols (above)" >&2
+    exit 1
+fi
 # Its own id still names the build path (K-tune dlopens it by full path anyway).
 install_name_tool -id @loader_path/libmpv.2.dylib "$APP/Contents/Frameworks/libmpv.2.dylib" 2>/dev/null
 # Copies every non-system dependency next to libmpv and points the references there.

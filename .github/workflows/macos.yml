@@ -33,12 +33,29 @@ jobs:
         run: brew install dylibbundler librsvg
 
       # Homebrew builds for the runner's macOS (15 / 26); conda-forge for 10.13 / 11.0.
-      - name: libmpv from conda-forge
+      # conda-forge's own libmpv is built without mpv's macOS code (osdep/utils-mac.c), so
+      # its CoreAudio device functions call missing symbols and abort. libmpv is built here
+      # from the same mpv release against conda-forge's dependencies.
+      - name: libmpv (mpv source, conda-forge dependencies)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.min_macos }}
         run: |
+          P="$RUNNER_TEMP/mpv"
           curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$RUNNER_TEMP/mpv" -c conda-forge mpv
-          ls "$RUNNER_TEMP/mpv/lib/" | grep -i mpv
-          echo "MPV_PREFIX=$RUNNER_TEMP/mpv" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$P" -c conda-forge mpv meson ninja pkg-config
+          V=$(ls "$P/conda-meta" | sed -n 's/^mpv-\([0-9.]*\)-.*/\1/p' | head -1)
+          echo "mpv $V"
+          curl -fsSL "https://github.com/mpv-player/mpv/archive/refs/tags/v$V.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/mpv-$V"
+          export PATH="$P/bin:$PATH" PKG_CONFIG_PATH="$P/lib/pkgconfig"
+          # conda's iconv.h renames iconv_open to libiconv_open: link the matching library.
+          export LDFLAGS="-L$P/lib -liconv"
+          meson setup build --buildtype=release -Dlibmpv=true -Dcplayer=false \
+              -Dcocoa=enabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
+          ninja -C build
+          rm -f "$P"/lib/libmpv*.dylib
+          cp build/libmpv.2.dylib "$P/lib/"
+          echo "MPV_PREFIX=$P" >> "$GITHUB_ENV"
 
       - name: Rust
         run: |
