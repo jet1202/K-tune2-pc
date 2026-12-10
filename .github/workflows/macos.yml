@@ -48,8 +48,10 @@ jobs:
           curl -fsSL "https://github.com/mpv-player/mpv/archive/refs/tags/v$V.tar.gz" | tar -xz -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/mpv-$V"
           export PATH="$P/bin:$PATH" PKG_CONFIG_PATH="$P/lib/pkgconfig"
-          # conda's iconv.h renames iconv_open to libiconv_open: link the matching library.
-          export LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib -liconv"
+          # conda's iconv.h renames iconv_open to libiconv_open, which ends up looked up at
+          # run time: use the system's iconv instead. Foundation for NSNotificationCenter.
+          rm -f "$P/include/iconv.h" "$P/include/localcharset.h" "$P/include/libcharset.h"
+          export LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib -framework Foundation"
           # The CoreAudio output needs osdep/utils-mac.c, which mpv only builds with cocoa;
           # cocoa needs Swift (and is not used: K-tune plays audio only), so add the file.
           grep -q "'audio/out/ao_coreaudio_utils.c')" meson.build
@@ -57,6 +59,10 @@ jobs:
           meson setup build --buildtype=release -Dlibmpv=true -Dcplayer=false \
               -Dcocoa=disabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
           ninja -C build
+          if nm -m build/libmpv.2.dylib | grep "dynamically looked up"; then
+              echo "error: libmpv has unresolved symbols (above)" >&2
+              exit 1
+          fi
           rm -f "$P"/lib/libmpv*.dylib
           cp build/libmpv.2.dylib "$P/lib/"
           echo "MPV_PREFIX=$P" >> "$GITHUB_ENV"
