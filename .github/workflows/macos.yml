@@ -42,7 +42,7 @@ jobs:
         run: |
           P="$RUNNER_TEMP/mpv"
           curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$P" -c conda-forge mpv meson ninja pkg-config
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$P" -c conda-forge mpv meson ninja pkg-config expat zlib libiconv
           V=$(ls "$P/conda-meta" | sed -n 's/^mpv-\([0-9.]*\)-.*/\1/p' | head -1)
           echo "mpv $V"
           curl -fsSL "https://github.com/mpv-player/mpv/archive/refs/tags/v$V.tar.gz" | tar -xz -C "$RUNNER_TEMP"
