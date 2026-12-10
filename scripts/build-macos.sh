@@ -62,9 +62,7 @@ for f in "$APP/Contents/MacOS/k-tune" "$APP/Contents/Frameworks/"*.dylib; do
 done | sort -t. -k1,1nr -k2,2nr >"$TMP/minos.txt"
 head -8 "$TMP/minos.txt"
 NEWEST=$(head -1 "$TMP/minos.txt" | awk '{print $1}')
-if [ "$(printf '%s
-%s
-' "$NEWEST" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
+if [ "$(printf '%s\n%s\n' "$NEWEST" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
     echo "error: the bundle needs macOS $NEWEST, more than MIN_MACOS=$MIN_MACOS" >&2
     exit 1
 fi
