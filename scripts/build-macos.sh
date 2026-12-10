@@ -30,9 +30,19 @@ cp target/release/k-tune "$APP/Contents/MacOS/k-tune"
 echo "== libmpv and the libraries it needs"
 cp -L "$BREW/lib/libmpv.2.dylib" "$APP/Contents/Frameworks/"
 chmod u+w "$APP/Contents/Frameworks/libmpv.2.dylib"
+# Its own id still names the Homebrew path (K-tune dlopens it by full path anyway).
+install_name_tool -id @loader_path/libmpv.2.dylib "$APP/Contents/Frameworks/libmpv.2.dylib" 2>/dev/null
 # Copies every non-system dependency next to libmpv and points the references there.
 dylibbundler -b -of -x "$APP/Contents/Frameworks/libmpv.2.dylib" \
-    -d "$APP/Contents/Frameworks" -p @loader_path/ -s "$BREW/lib" </dev/null
+    -d "$APP/Contents/Frameworks" -p @loader_path/ -s "$BREW/lib" </dev/null >"$TMP/dylibbundler.log" 2>&1 \
+    || { tail -40 "$TMP/dylibbundler.log" >&2; exit 1; }
+# dylibbundler rewrites every rpath to @loader_path/, but the Swift runtime (@rpath/libswift*)
+# lives in /usr/lib/swift on macOS.
+for f in "$APP/Contents/Frameworks/"*.dylib; do
+    if otool -L "$f" | grep -q '@rpath/libswift'; then
+        install_name_tool -add_rpath /usr/lib/swift "$f" 2>/dev/null || true
+    fi
+done
 if otool -L "$APP/Contents/Frameworks/"*.dylib | grep -E "^\s+($BREW|/usr/local|/opt/homebrew)/"; then
     echo "error: a bundled library still points into Homebrew" >&2
     exit 1
