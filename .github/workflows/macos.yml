@@ -50,8 +50,12 @@ jobs:
           export PATH="$P/bin:$PATH" PKG_CONFIG_PATH="$P/lib/pkgconfig"
           # conda's iconv.h renames iconv_open to libiconv_open: link the matching library.
           export LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib -liconv"
+          # The CoreAudio output needs osdep/utils-mac.c, which mpv only builds with cocoa;
+          # cocoa needs Swift (and is not used: K-tune plays audio only), so add the file.
+          grep -q "'audio/out/ao_coreaudio_utils.c')" meson.build
+          sed -i '' "s|'audio/out/ao_coreaudio_utils.c')|'audio/out/ao_coreaudio_utils.c', 'osdep/utils-mac.c')|" meson.build
           meson setup build --buildtype=release -Dlibmpv=true -Dcplayer=false \
-              -Dcocoa=enabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
+              -Dcocoa=disabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
           ninja -C build
           rm -f "$P"/lib/libmpv*.dylib
           cp build/libmpv.2.dylib "$P/lib/"
