@@ -171,6 +171,9 @@ struct State {
     art_token: u64,
     presence: presence::Presence,
     pip: Option<PipWindow>,
+    /// Sleep timer: pause at this time, or (`sleep_track`) when the playing song ends.
+    sleep_until: Option<Instant>,
+    sleep_track: bool,
     accounts_model: Rc<VecModel<AccountItem>>,
     accounts_gen: u64,
     toast_token: u64,
@@ -987,7 +990,8 @@ fn next_index(s: &State) -> Option<usize> {
 /// Keep mpv's prefetched next entry in line with the queue (gapless transitions).
 fn sync_next(s: &mut State) {
     let Some(m) = s.mpv.clone() else { return };
-    let next = next_index(s);
+    // The sleep timer stops at the end of this song: nothing may follow it gaplessly.
+    let next = if s.sleep_track { None } else { next_index(s) };
     let want = next.and_then(|i| s.q.uid_at(i));
     if s.entries.len() >= 2 && Some(s.entries[1]) != want {
         while s.entries.len() > 1 {
@@ -1201,6 +1205,10 @@ fn stop_playback(ui: &AppWindow) {
         s.radio_seed = None;
         s.radio_wait = false;
     });
+    // "Until the end of this song" has no song left to wait for.
+    if with(|s| s.sleep_track) {
+        set_sleep(ui, 0, false);
+    }
     rebuild_queue_model(ui);
     refresh_now(ui);
 }
@@ -1624,6 +1632,86 @@ fn open_url(url: &str) -> std::io::Result<std::process::Child> {
     }
 }
 
+// ------------------------------------------------------------------ sleep timer
+
+thread_local! {
+    static SLEEP_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Minutes for the sleep timer menu rows; row 6 is "until the end of this song".
+const SLEEP_MINUTES: [u64; 6] = [0, 15, 30, 45, 60, 120];
+const SLEEP_TRACK: usize = 6;
+
+/// Sets the sleep timer from a menu row (0 = off).
+fn set_sleep(ui: &AppWindow, choice: usize, announce: bool) {
+    let g = ui.global::<AppState>();
+    let has_song = with(|s| s.q.current().is_some());
+    let choice = if choice == SLEEP_TRACK && !has_song {
+        show_toast(ui, tr!("再生中の曲がありません", "Nothing is playing", "لا يوجد ما يُشغَّل", "Nenio ludas"));
+        0
+    } else {
+        choice.min(SLEEP_TRACK)
+    };
+    with(|s| {
+        s.sleep_track = choice == SLEEP_TRACK;
+        s.sleep_until = SLEEP_MINUTES
+            .get(choice)
+            .filter(|&&m| m > 0)
+            .map(|&m| Instant::now() + Duration::from_secs(m * 60));
+        sync_next(s);
+    });
+    g.set_sleep_choice(choice as i32);
+    let timed = with(|s| s.sleep_until.is_some());
+    SLEEP_TIMER.with(|t| {
+        if timed {
+            let w = ui.as_weak();
+            t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+                if let Some(ui) = w.upgrade() {
+                    sleep_tick(&ui);
+                }
+            });
+        } else {
+            t.stop();
+        }
+    });
+    sleep_tick(ui);
+    if announce {
+        match choice {
+            0 => show_toast(ui, tr!("スリープタイマーをオフにしました", "Sleep timer off", "تم إيقاف مؤقت النوم", "Dormtempigilo malŝaltita")),
+            SLEEP_TRACK => show_toast(ui, tr!("この曲が終わったら停止します", "Playback stops when this song ends", "سيتوقف التشغيل عند انتهاء هذه الأغنية", "Ludado haltos kiam ĉi tiu kanto finiĝos")),
+            _ => {
+                let m = SLEEP_MINUTES[choice];
+                show_toast(ui, tr!("{m} 分後に一時停止します", "Pausing in {m} min", "سيتوقف مؤقتًا بعد {m} دقيقة", "Paŭzos post {m} min"));
+            }
+        }
+    }
+}
+
+/// Updates the time left, and pauses when it has run out.
+fn sleep_tick(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let (until, track) = with(|s| (s.sleep_until, s.sleep_track));
+    let text = match until {
+        Some(t) => {
+            let left = t.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                with(|s| s.sleep_until = None);
+                SLEEP_TIMER.with(|t| t.stop());
+                g.set_sleep_choice(0);
+                g.set_sleep_text("".into());
+                mpv_cmd(&["set", "pause", "yes"]);
+                show_toast(ui, tr!("スリープタイマーで一時停止しました", "Paused by the sleep timer", "أُوقِف مؤقتًا بواسطة مؤقت النوم", "Paŭzigita de la dormtempigilo"));
+                return;
+            }
+            // Round up, so "0:00" is never shown while still playing.
+            fmt_time(left.as_secs_f64().ceil()).to_string()
+        }
+        None if track => tr!("曲の終わり", "End of song", "نهاية الأغنية", "Fino de kanto"),
+        None => String::new(),
+    };
+    g.set_sleep_text(text.into());
+}
+
 fn toggle_pip(ui: &AppWindow) {
     let g = ui.global::<AppState>();
     let open = with(|s| s.pip.is_some());
@@ -1658,12 +1746,8 @@ fn toggle_pip(ui: &AppWindow) {
         }
     };
     let w = ui.as_weak();
-    let cl = close_later.clone();
-    // Back to the full window: the mini player is no longer needed.
-    pip.on_restore(move || {
-        show_main(&w.unwrap());
-        cl();
-    });
+    // Brings the full window back; the mini player stays open (close it with ×).
+    pip.on_restore(move || show_main(&w.unwrap()));
     let cl = close_later.clone();
     pip.on_close_pip(move || cl());
     let pw = pip.as_weak();
@@ -2342,6 +2426,19 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
                 (alone, s.q.now, retry)
             });
             let Some(now) = now.filter(|_| alone) else { return };
+            if reason == 0 && with(|s| s.sleep_track) {
+                // Sleep timer "until the end of this song": stop here, with the next song
+                // ready to start from the play button.
+                with(|s| {
+                    if let Some(n) = next_index(s) {
+                        s.q.now = Some(n);
+                    }
+                });
+                set_sleep(ui, 0, false);
+                refresh_now(ui);
+                show_toast(ui, tr!("スリープタイマーで停止しました", "Stopped by the sleep timer", "أُوقِف بواسطة مؤقت النوم", "Haltigita de la dormtempigilo"));
+                return;
+            }
             if retry {
                 jump(ui, now);
             } else {
@@ -2708,6 +2805,8 @@ fn main() {
             art_token: 0,
             presence: presence::Presence::spawn(),
             pip: None,
+            sleep_until: None,
+            sleep_track: false,
             accounts_model: Rc::new(VecModel::default()),
             accounts_gen: 0,
             toast_token: 0,
@@ -2919,6 +3018,7 @@ fn main() {
                 _ => g.invoke_go(4),
             },
             3 => set_device(&ui, action as usize),
+            4 => set_sleep(&ui, action.max(0) as usize, true),
             _ => {}
         }
     });

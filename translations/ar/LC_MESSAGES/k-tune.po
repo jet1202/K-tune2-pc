@@ -439,3 +439,30 @@ msgstr "الترخيص"
 
 msgid "サードパーティのライセンス"
 msgstr "تراخيص الجهات الخارجية"
+
+msgid "オフ"
+msgstr "إيقاف"
+
+msgid "15 分"
+msgstr "15 دقيقة"
+
+msgid "30 分"
+msgstr "30 دقيقة"
+
+msgid "45 分"
+msgstr "45 دقيقة"
+
+msgid "1 時間"
+msgstr "ساعة واحدة"
+
+msgid "2 時間"
+msgstr "ساعتان"
+
+msgid "この曲の終わりまで"
+msgstr "حتى نهاية هذه الأغنية"
+
+msgid "スリープタイマー"
+msgstr "مؤقت النوم"
+
+msgid "スリープタイマー: {}"
+msgstr "مؤقت النوم: {}"
