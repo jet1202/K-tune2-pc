@@ -171,6 +171,20 @@ pub fn account_cookie_path(id: &str) -> PathBuf {
     config_dir().join("accounts").join(format!("{id}.txt"))
 }
 
+/// Reads a JSON file. A file that exists but cannot be read as JSON is kept as
+/// `<name>.json.broken` (instead of being overwritten by the defaults on the next save).
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &PathBuf) -> T {
+    let Ok(text) = std::fs::read_to_string(path) else { return T::default() };
+    match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            let _ = std::fs::copy(path, path.with_extension("json.broken"));
+            T::default()
+        }
+    }
+}
+
 fn write_json<T: Serialize>(path: &PathBuf, v: &T) {
     let _ = std::fs::create_dir_all(config_dir());
     if let Ok(text) = serde_json::to_string_pretty(v) {
@@ -184,10 +198,7 @@ fn write_json<T: Serialize>(path: &PathBuf, v: &T) {
 impl Accounts {
     /// Loads accounts.json, migrating the single cookies.txt of v0.1 into an account.
     pub fn load() -> Self {
-        let mut a: Accounts = std::fs::read_to_string(accounts_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default();
+        let mut a: Accounts = read_json(&accounts_path());
         let legacy = config_dir().join("cookies.txt");
         if legacy.is_file() {
             let id = new_id();
@@ -236,10 +247,7 @@ pub fn new_id() -> String {
 
 impl Saved {
     pub fn load() -> Self {
-        let mut s: Saved = std::fs::read_to_string(state_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default();
+        let mut s: Saved = read_json(&state_path());
         s.settings.eq.resize(EQ_BANDS.len(), 0.0);
         s
     }
@@ -282,5 +290,28 @@ impl Saved {
         let mut v: Vec<(SavedPlaylist, bool)> = self.pinned.iter().map(|p| (p.clone(), true)).collect();
         v.extend(self.recent.iter().filter(|r| !self.is_pinned(&r.id)).map(|r| (r.clone(), false)));
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_json_is_kept() {
+        let dir = std::env::temp_dir().join(format!("ktune-store-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        let s: Saved = read_json(&path);
+        assert!(s.recent.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("state.json.broken")).unwrap(), "{ not json");
+        // A missing file is simply the defaults.
+        let _: Saved = read_json(&dir.join("missing.json"));
+        assert!(!dir.join("missing.json.broken").exists());
+        std::fs::write(&path, "\u{feff}{\"recent\":[{\"id\":\"VL1\"}]}").unwrap();
+        let s: Saved = read_json(&path);
+        assert_eq!(s.recent[0].id, "VL1");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

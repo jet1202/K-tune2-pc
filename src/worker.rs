@@ -80,7 +80,8 @@ pub enum UiMsg {
     AddOptions { video_id: String, result: Result<Vec<(String, String)>, String> },
     Comments { video_id: String, result: Result<Vec<Comment>, String> },
     Thumb { target: ThumbTarget, url: String, buf: SharedPixelBuffer<Rgba8Pixel> },
-    ThumbSkipped(ThumbTarget),
+    /// Not loaded: `failed` = download / decode error, otherwise skipped (row far away).
+    ThumbSkipped { target: ThumbTarget, url: String, size: u32, failed: bool },
     Resolved { video_id: String, quality: u8, result: Result<Stream, String> },
     Mpv(MpvMsg),
 }

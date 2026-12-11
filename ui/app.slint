@@ -65,7 +65,7 @@ export struct DetailItem {
 
 export enum IconKind {
     play, pause, next, prev, back, forward, down, up, volume, note, logout, refresh, home, search, library, more,
-    shuffle, repeat, repeat-one, pin, close, drag, lyrics, device, queue, comment, account, settings, add, delete, menu, info, dedupe, pip, open
+    shuffle, repeat, repeat-one, pin, close, drag, lyrics, device, queue, comment, account, settings, add, delete, menu, info, dedupe, pip, open, timer
 }
 
 // Colours. `dark`, `accent` and `seek` are set from the settings (main.rs).
@@ -162,6 +162,9 @@ export global AppState {
     in-out property <int> drag-to: -1;
     // Which list the drag is in (2 = queue, 0 = playlist page), both can be visible.
     in-out property <int> drag-list: -1;
+    // Row of the playing song in the playlist page (-1 = not in it). Set by Rust, so a
+    // playlist with the same song twice highlights only the entry that is playing.
+    in-out property <int> tracks-now: -1;
 
     // player
     in-out property <bool> has-media: false;
@@ -222,6 +225,8 @@ export global AppState {
     in-out property <int> menu-kind;
     in-out property <int> menu-list;
     in-out property <int> menu-index;
+    // Rust remembers what the menu was opened for: the list may change while it is open.
+    callback menu-opened(int, int, int);
     in-out property <length> menu-x;
     in-out property <length> menu-y;
 
@@ -294,10 +299,16 @@ export global AppState {
     callback set-seek(int);
     // new version notice
     in-out property <string> app-version;
+    in-out property <string> app-platform;   // e.g. "Windows x86_64"
+    // 0 = project page, 1 = licence notices
+    callback open-about-link(int);
     in-out property <bool> check-updates: true;
     in-out property <string> update-version;   // "" = none
     in-out property <bool> update-shown;        // the banner (closed with ×)
     callback open-update();
+    // sleep timer: menu row chosen (0 = off), and what is left ("" = off)
+    in-out property <int> sleep-choice: 0;
+    in-out property <string> sleep-text;
     callback dismiss-update();
     callback go-back();
 
@@ -305,6 +316,7 @@ export global AppState {
         self.menu-kind = kind;
         self.menu-list = list;
         self.menu-index = index;
+        self.menu-opened(kind, list, index);
         self.menu-x = x;
         self.menu-y = y;
         self.menu-open = true;
@@ -355,6 +367,7 @@ component Icon inherits Rectangle {
         root.kind == IconKind.account ? "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" :
         root.kind == IconKind.settings ? "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z" :
         root.kind == IconKind.add ? "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" :
+        root.kind == IconKind.timer ? "M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42C16.07 4.74 14.12 4 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9 9-4.03 9-9c0-2.12-.74-4.07-1.97-5.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z" :
         root.kind == IconKind.pip ? "M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z" :
         root.kind == IconKind.open ? "M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" :
         root.kind == IconKind.menu ? "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" :
@@ -703,6 +716,12 @@ component TrackList inherits Rectangle {
     in property <string> empty-text;
     property <length> row-h: 56px;
     changed model => {
+        // Row indices of a drag in progress refer to the old rows.
+        if (AppState.drag-list == root.list) {
+            AppState.drag-from = -1;
+            AppState.drag-to = -1;
+            AppState.drag-list = -1;
+        }
         // Queue changes and playlist reordering keep the scroll position.
         if (root.list != 2 && !(root.list == 0 && AppState.tracks-keep-scroll)) {
             lv.content-y = 0;
@@ -740,7 +759,9 @@ component TrackList inherits Rectangle {
             moved(a, b) => {
                 if (root.list == 2) { AppState.queue-move(a, b); } else { AppState.pl-move(a, b); }
             }
-            current: root.list == 2 ? i == AppState.queue-now : (AppState.has-media && t.vid == AppState.now-vid);
+            current: root.list == 2 ? i == AppState.queue-now
+                : root.list == 0 ? i == AppState.tracks-now
+                : (AppState.has-media && t.vid == AppState.now-vid);
             clicked => { AppState.play-track(root.list, i); }
         }
         changed content-y => { root.report(); }
@@ -1248,6 +1269,30 @@ component SettingsPage inherits Rectangle {
                 note: @tr("ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。");
                 Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }
             }
+            Rectangle { height: 8px; }
+            SectionTitle { text: @tr("このアプリについて"); font-size: 15px; color: Theme.accent; }
+            SettingRow {
+                title: "K-tune";
+                note: @tr("YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。");
+            }
+            SettingRow {
+                title: @tr("バージョン");
+                Text { text: AppState.app-version; color: Theme.subtext; vertical-alignment: center; }
+            }
+            SettingRow {
+                title: @tr("動作環境");
+                Text { text: AppState.app-platform; color: Theme.subtext; vertical-alignment: center; }
+            }
+            SettingRow {
+                title: @tr("ライセンス");
+                Text { text: "GPL-3.0"; color: Theme.subtext; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                padding-top: 4px;
+                PillButton { text: "GitHub"; icon: IconKind.open; height: 32px; clicked => { AppState.open-about-link(0); } }
+                PillButton { text: @tr("サードパーティのライセンス"); icon: IconKind.open; height: 32px; clicked => { AppState.open-about-link(1); } }
+            }
             Rectangle { height: 24px; }
         }
     }
@@ -1724,6 +1769,18 @@ component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 IconButton {
+                    kind: IconKind.timer; tip-above: true;
+                    tip: AppState.sleep-text == "" ? @tr("スリープタイマー") : @tr("スリープタイマー: {}", AppState.sleep-text);
+                    tint: AppState.sleep-text != "" ? Theme.accent : Theme.subtext;
+                    clicked => { AppState.open-menu(4, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
+                }
+            }
+            if AppState.sleep-text != "" && root.show-volume: Text {
+                text: AppState.sleep-text; color: Theme.accent; font-size: 12px; vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
                     kind: IconKind.device; tint: Theme.subtext; tip: @tr("再生デバイス"); tip-above: true;
                     clicked => {
                         AppState.refresh-devices();
@@ -1883,6 +1940,14 @@ component FullPlayer inherits Rectangle {
         HorizontalLayout {
             IconButton { kind: IconKind.down; size: 40px; clicked => { AppState.full-player = false; } }
             Rectangle { horizontal-stretch: 1; }
+            if AppState.sleep-text != "": Text {
+                text: AppState.sleep-text; color: Theme.accent; font-size: 13px; vertical-alignment: center;
+            }
+            IconButton {
+                kind: IconKind.timer; size: 40px;
+                tint: AppState.sleep-text != "" ? Theme.accent : Theme.text;
+                clicked => { AppState.open-menu(4, 0, 0, self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
+            }
             IconButton {
                 kind: IconKind.pip; size: 40px;
                 tint: AppState.pip-open ? Theme.accent : Theme.text;
@@ -2158,6 +2223,7 @@ component Menu inherits Rectangle {
             ? [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）"), @tr("並び替え"), @tr("プレイリストを削除")]
             : [@tr("次に再生"), @tr("再生キューに追加"), @tr("再生キューに追加（シャッフル）")]) :
         AppState.menu-kind == 2 ? [@tr("アカウントを追加"), @tr("アカウントの管理"), @tr("設定")] :
+        AppState.menu-kind == 4 ? [@tr("オフ"), @tr("15 分"), @tr("30 分"), @tr("45 分"), @tr("1 時間"), @tr("2 時間"), @tr("この曲の終わりまで")] :
         AppState.devices;
     property <length> w: AppState.menu-kind == 3 ? min(root.width - 16px, 340px) : 240px;
     property <length> h: min(root.height - 16px, root.items.length * 40px + 12px);
@@ -2182,7 +2248,7 @@ component Menu inherits Rectangle {
             VerticalLayout {
                 for it[i] in root.items: MenuRow {
                     text: it;
-                    checked: AppState.menu-kind == 3 && i == AppState.device-index;
+                    checked: (AppState.menu-kind == 3 && i == AppState.device-index) || (AppState.menu-kind == 4 && i == AppState.sleep-choice);
                     clicked => {
                         AppState.menu-open = false;
                         AppState.menu-action(AppState.menu-kind, AppState.menu-list, AppState.menu-index, i);

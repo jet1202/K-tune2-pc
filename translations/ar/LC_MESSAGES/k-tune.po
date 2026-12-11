@@ -421,3 +421,48 @@ msgstr "الإصدار الحالي: {}"
 
 msgid "K-tune ミニプレイヤー"
 msgstr "المشغّل المصغّر لـ K-tune"
+
+msgid "このアプリについて"
+msgstr "حول التطبيق"
+
+msgid "YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。"
+msgstr "عميل سطح مكتب غير رسمي لـ YouTube Music. لا علاقة له بـ YouTube أو Google."
+
+msgid "バージョン"
+msgstr "الإصدار"
+
+msgid "動作環境"
+msgstr "النظام"
+
+msgid "ライセンス"
+msgstr "الترخيص"
+
+msgid "サードパーティのライセンス"
+msgstr "تراخيص الجهات الخارجية"
+
+msgid "オフ"
+msgstr "إيقاف"
+
+msgid "15 分"
+msgstr "15 دقيقة"
+
+msgid "30 分"
+msgstr "30 دقيقة"
+
+msgid "45 分"
+msgstr "45 دقيقة"
+
+msgid "1 時間"
+msgstr "ساعة واحدة"
+
+msgid "2 時間"
+msgstr "ساعتان"
+
+msgid "この曲の終わりまで"
+msgstr "حتى نهاية هذه الأغنية"
+
+msgid "スリープタイマー"
+msgstr "مؤقت النوم"
+
+msgid "スリープタイマー: {}"
+msgstr "مؤقت النوم: {}"

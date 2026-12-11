@@ -2,9 +2,12 @@
 ## インストール / Install
 
 ### Windows (x64)
-1. `K-tune-{version}-windows-x64.zip` を展開 / Extract the zip
-2. Deno をインストール / Install Deno: `winget install DenoLand.Deno`（yt-dlp が YouTube の処理に使用 / used by yt-dlp）
-3. `K-tune\k-tune.exe` を実行 / Run it
+1. Deno をインストール / Install Deno: `winget install DenoLand.Deno`（yt-dlp が YouTube の処理に使用 / used by yt-dlp）
+2. どちらかを選択 / Choose one:
+   - **インストーラー / Installer**: `K-tune-{version}-windows-x64.msi` を実行。管理者権限は不要で、スタートメニューに登録されます。アンインストールは「設定」→「アプリ」から / Run it; no administrator rights needed, adds a Start menu entry. Uninstall from Settings → Apps
+   - **ポータブル版 / Portable**: `K-tune-{version}-windows-x64.zip` を展開し、`K-tune\k-tune.exe` を実行 / Extract the zip and run `K-tune\k-tune.exe`
+
+署名していないため、初回は SmartScreen の警告が出ることがあります（「詳細情報」→「実行」）/ The installer is not signed, so SmartScreen may warn the first time (More info → Run anyway).
 
 ### macOS 12 以降 / macOS 12 or later
 1. Apple シリコンは `K-tune-{version}-macos-arm64.dmg`、Intel は `K-tune-{version}-macos-x86_64.dmg` / `arm64` for Apple silicon, `x86_64` for Intel

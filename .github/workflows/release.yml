@@ -1,6 +1,6 @@
 name: Build and release
 
-# Builds K-tune for Windows (x64), macOS (Apple silicon / Intel) and Linux (x86_64).
+# Builds K-tune for Windows (x64, zip and msi), macOS (Apple silicon / Intel) and Linux (x86_64).
 # Runs only for main: other branches and pull requests are not built.
 #   - push to main (a merged branch): build, then publish the GitHub release
 #     v<version in Cargo.toml>. If that release already exists, nothing is published,
@@ -43,25 +43,22 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      - name: Package
+      - name: WiX Toolset (MSI)
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $out = "target/windows"
-          $stage = "$out/K-tune"
-          New-Item -ItemType Directory -Force "$stage/lib" | Out-Null
-          Copy-Item target/release/k-tune.exe, README.md, LICENSE, THIRD-PARTY-NOTICES.md $stage
-          Copy-Item lib/libmpv-2.dll "$stage/lib/"
-          Copy-Item lib/yt-dlp "$stage/lib/yt-dlp" -Recurse
-          $zip = "$out/K-tune-$version-windows-x64.zip"
-          Compress-Archive -Path $stage -DestinationPath $zip
-          (Get-FileHash $zip -Algorithm SHA256).Hash
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+
+      - name: Package (zip and msi)
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
 
       - uses: actions/upload-artifact@v4
         with:
           name: K-tune-windows-x64
-          path: target/windows/*.zip
+          path: |
+            target/windows/*.zip
+            target/windows/*.msi
           if-no-files-found: error
 
   linux:

@@ -7,6 +7,7 @@ mod auth;
 mod lyrics;
 mod mpv;
 mod presence;
+mod queue;
 mod resolver;
 mod single;
 mod store;
@@ -19,6 +20,7 @@ mod worker;
 mod ytm;
 
 use mpv::{Event, Mpv, PropValue};
+use queue::PlayQueue;
 use resolver::{Resolver, SongRef, Stream};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -86,11 +88,13 @@ impl Default for LazyList {
     }
 }
 
-struct QItem {
-    uid: u64,
+/// What a song menu was opened for, taken when it opens: the list can change (playlist
+/// reloaded, queue moved on) while the menu is shown.
+struct MenuTarget {
+    list: i32,
     track: Track,
-    /// Added by autoplay ("similar songs").
-    auto: bool,
+    /// Queue entry (queue / now playing menus).
+    uid: Option<u64>,
 }
 
 /// UI-thread state (only touched from the Slint event loop).
@@ -104,6 +108,9 @@ struct State {
     save_scheduled: bool,
     images: HashMap<String, Image>,
     image_order: VecDeque<String>,
+    /// Images being downloaded and every place waiting for them, so a picture shown in
+    /// several places (repeated songs, queue and playlist) is downloaded once.
+    thumb_wait: HashMap<String, Vec<ThumbTarget>>,
 
     playlists_model: Rc<VecModel<PlaylistItem>>,
     lib_gen: u64,
@@ -125,13 +132,16 @@ struct State {
     add_vid: String,
     add_options: Vec<(String, String)>,
     page_req: u64,
+    /// A reload of the shown playlist (`reload_page`) is on the way.
+    page_reloading: bool,
+    menu_target: Option<MenuTarget>,
     results: Vec<Track>,
     search_req: u64,
 
     // playback
-    queue: Vec<QItem>,
-    now: Option<usize>,
-    next_uid: u64,
+    q: PlayQueue,
+    /// Queue entry the player UI shows (the same song can be queued twice).
+    shown_uid: Option<u64>,
     /// uids of the entries in mpv's playlist (current first, then the prefetched next).
     entries: Vec<u64>,
     /// uid of the song we are waiting on yt-dlp for.
@@ -161,6 +171,9 @@ struct State {
     art_token: u64,
     presence: presence::Presence,
     pip: Option<PipWindow>,
+    /// Sleep timer: pause at this time, or (`sleep_track`) when the playing song ends.
+    sleep_until: Option<Instant>,
+    sleep_track: bool,
     accounts_model: Rc<VecModel<AccountItem>>,
     accounts_gen: u64,
     toast_token: u64,
@@ -252,11 +265,34 @@ fn cache_key(url: &str, size: u32) -> String {
 /// Cached image for `thumbs` at `size`, or request it for `target`.
 fn thumb_or_request(s: &mut State, thumbs: &[Thumb], size: u32, target: ThumbTarget) -> Image {
     let Some(url) = pick_thumb(thumbs, size) else { return Image::default() };
-    if let Some(img) = s.images.get(&cache_key(&url, size)) {
+    request_image(s, url, size, target)
+}
+
+/// Cached image for `url` at `size`, or download it once for every place that asks.
+fn request_image(s: &mut State, url: String, size: u32, target: ThumbTarget) -> Image {
+    let key = cache_key(&url, size);
+    if let Some(img) = s.images.get(&key) {
         return img.clone();
     }
-    s.thumbs.request(url, size, target);
+    match s.thumb_wait.get_mut(&key) {
+        Some(waiting) => waiting.push(target),
+        None => {
+            s.thumb_wait.insert(key, vec![target]);
+            s.thumbs.request(url, size, target);
+        }
+    }
     Image::default()
+}
+
+fn thumb_size(target: &ThumbTarget) -> u32 {
+    match target {
+        ThumbTarget::Playlist { .. } | ThumbTarget::Recent { .. } => PLAYLIST_THUMB,
+        ThumbTarget::Home { .. } => HOME_THUMB,
+        ThumbTarget::Row { .. } => TRACK_THUMB,
+        ThumbTarget::Art { .. } => ART_SIZE,
+        ThumbTarget::Header { .. } => HEADER_THUMB,
+        ThumbTarget::Account { .. } => AVATAR,
+    }
 }
 
 fn remember_image(s: &mut State, key: String, img: &Image) {
@@ -404,7 +440,7 @@ fn request_loudness(s: &mut State, idx: Option<usize>) {
     if !s.saved.settings.normalize {
         return;
     }
-    let Some(t) = idx.and_then(|i| s.queue.get(i)) else { return };
+    let Some(t) = idx.and_then(|i| s.q.items.get(i)) else { return };
     let id = t.track.video_id.clone();
     if !s.loudness.contains_key(&id) && s.loudness_req.insert(id.clone()) {
         let _ = s.api.send(ApiCmd::Loudness(id));
@@ -554,8 +590,8 @@ fn refresh_details(ui: &AppWindow) {
             },
         ));
         v.push(detail("URL", format!("https://music.youtube.com/watch?v={}", t.video_id)));
-        if let Some(n) = s.now {
-            v.push(detail(tr!("キュー", "Queue", "قائمة الانتظار", "Vico"), tr!("{} / {} 曲目", "{} of {}", "{} من {}", "{} el {}", n + 1, s.queue.len())));
+        if let Some(n) = s.q.now {
+            v.push(detail(tr!("キュー", "Queue", "قائمة الانتظار", "Vico"), tr!("{} / {} 曲目", "{} of {}", "{} من {}", "{} el {}", n + 1, s.q.len())));
         }
 
         v.push(detail_header(tr!("歌詞", "Lyrics", "الكلمات", "Kantoteksto")));
@@ -710,7 +746,7 @@ fn read_settings(ui: &AppWindow) {
             s.lyrics.clear();
             s.lyrics_req.clear();
         }
-        let cur = s.now;
+        let cur = s.q.now;
         request_loudness(s, cur);
         apply_audio(s)
     })
@@ -895,6 +931,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_check_updates(st.check_updates);
     g.set_language_mode(st.language.clamp(0, 4));
     g.set_app_version(update::CURRENT.into());
+    g.set_app_platform(platform_name().into());
     apply_theme(ui);
     g.set_has_tray(cfg!(any(windows, target_os = "macos")));
 }
@@ -906,7 +943,7 @@ fn quality(s: &State) -> u8 {
 }
 
 fn current_track(s: &State) -> Option<&Track> {
-    s.now.and_then(|i| s.queue.get(i)).map(|q| &q.track)
+    s.q.current().map(|q| &q.track)
 }
 
 fn cached_stream(s: &State, video_id: &str) -> Option<Stream> {
@@ -915,7 +952,7 @@ fn cached_stream(s: &State, video_id: &str) -> Option<Stream> {
 }
 
 fn ensure_resolving(s: &mut State, idx: usize, urgent: bool) {
-    let Some(q) = s.queue.get(idx) else { return };
+    let Some(q) = s.q.items.get(idx) else { return };
     let song = song_ref(&q.track);
     if cached_stream(s, &song.video_id).is_some() {
         return;
@@ -947,21 +984,15 @@ fn mpv_load(mpv: &Mpv, st: &Stream, mode: &str) -> Result<(), String> {
 
 /// Index of the song after the current one, honouring "repeat the queue".
 fn next_index(s: &State) -> Option<usize> {
-    let n = s.now?;
-    if n + 1 < s.queue.len() {
-        Some(n + 1)
-    } else if s.saved.settings.end_action == 1 && !s.queue.is_empty() {
-        Some(0)
-    } else {
-        None
-    }
+    s.q.next_index(s.saved.settings.end_action == 1)
 }
 
 /// Keep mpv's prefetched next entry in line with the queue (gapless transitions).
 fn sync_next(s: &mut State) {
     let Some(m) = s.mpv.clone() else { return };
-    let next = next_index(s);
-    let want = next.map(|i| s.queue[i].uid);
+    // The sleep timer stops at the end of this song: nothing may follow it gaplessly.
+    let next = if s.sleep_track { None } else { next_index(s) };
+    let want = next.and_then(|i| s.q.uid_at(i));
     if s.entries.len() >= 2 && Some(s.entries[1]) != want {
         while s.entries.len() > 1 {
             let _ = m.command(&["playlist-remove", "1"]);
@@ -971,12 +1002,12 @@ fn sync_next(s: &mut State) {
     let Some(ni) = next else { return };
     ensure_resolving(s, ni, false);
     request_loudness(s, Some(ni));
-    let now_uid = s.now.map(|i| s.queue[i].uid);
+    let now_uid = s.q.current_uid();
     if s.entries.len() == 1 && Some(s.entries[0]) == now_uid {
-        let vid = s.queue[ni].track.video_id.clone();
+        let vid = s.q.items[ni].track.video_id.clone();
         if let Some(st) = cached_stream(s, &vid) {
             if mpv_load(&m, &st, "append").is_ok() {
-                s.entries.push(s.queue[ni].uid);
+                s.entries.push(s.q.items[ni].uid);
             }
         }
     }
@@ -987,11 +1018,10 @@ fn maybe_autoplay(s: &mut State) {
     if s.saved.settings.end_action != 2 {
         return;
     }
-    let Some(n) = s.now else { return };
-    if n + 1 < s.queue.len() {
+    if !s.q.at_end() {
         return;
     }
-    let q = &s.queue[n];
+    let Some(q) = s.q.current() else { return };
     if s.radio_seed != Some(q.uid) {
         s.radio_seed = Some(q.uid);
         let _ = s.api.send(ApiCmd::Radio { seed: q.uid, video_id: q.track.video_id.clone() });
@@ -1000,21 +1030,24 @@ fn maybe_autoplay(s: &mut State) {
 
 /// Start playing queue index `idx`.
 fn start(s: &mut State, idx: usize) -> Result<(), String> {
-    let Some(q) = s.queue.get(idx) else { return Ok(()) };
+    let Some(q) = s.q.items.get(idx) else { return Ok(()) };
     let (uid, vid) = (q.uid, q.track.video_id.clone());
     let mpv = s.mpv.clone().ok_or(tr!("libmpv を読み込めていないため再生できません", "Cannot play because libmpv could not be loaded", "لا يمكن التشغيل لأن libmpv لم يُحمَّل", "Ne eblas ludi, ĉar libmpv ne ŝargiĝis"))?;
-    s.now = Some(idx);
+    s.q.now = Some(idx);
     s.radio_wait = false;
+    // Nothing of the previous song may survive: a late stream for it must not start it
+    // again, and "previous" must not see its position.
+    s.waiting = None;
+    s.position = 0.0;
+    s.entries.clear();
     match cached_stream(s, &vid) {
         Some(st) => {
             mpv_load(&mpv, &st, "replace")?;
-            mpv.set_property_string("pause", "no")?;
             s.entries = vec![uid];
-            s.waiting = None;
+            mpv.set_property_string("pause", "no")?;
         }
         None => {
-            mpv.command(&["stop"])?;
-            s.entries.clear();
+            let _ = mpv.command(&["stop"]);
             s.waiting = Some(uid);
             ensure_resolving(s, idx, true);
         }
@@ -1026,6 +1059,17 @@ fn start(s: &mut State, idx: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Row of the playing song in the shown playlist: the entry it was played from (entry id)
+/// when known, otherwise the first entry of that song.
+fn tracks_now_row(s: &State) -> Option<usize> {
+    queue::entry_row(&s.page_tracks, current_track(s)?)
+}
+
+fn refresh_tracks_now(ui: &AppWindow) {
+    let row = with(|s| tracks_now_row(s));
+    ui.global::<AppState>().set_tracks_now(row.map(|r| r as i32).unwrap_or(-1));
+}
+
 /// Update everything that shows the current song.
 fn refresh_now(ui: &AppWindow) {
     let g = ui.global::<AppState>();
@@ -1034,11 +1078,17 @@ fn refresh_now(ui: &AppWindow) {
         s.art_token += 1;
         let token = s.art_token;
         let art = thumb_or_request(s, &t.thumbs, ART_SIZE, ThumbTarget::Art { token });
-        Some((t, art, s.waiting.is_some(), s.now.unwrap_or(0)))
+        let uid = s.q.current_uid();
+        let changed = std::mem::replace(&mut s.shown_uid, uid) != uid;
+        Some((t, art, s.waiting.is_some(), s.q.now.unwrap_or(0), changed))
     });
+    if info.is_none() {
+        with(|s| s.shown_uid = None);
+    }
+    refresh_tracks_now(ui);
     match info {
-        Some((t, art, loading, now)) => {
-            let changed = g.get_now_vid() != t.video_id.as_str() || !g.get_has_media();
+        Some((t, art, loading, now, changed)) => {
+            let changed = changed || !g.get_has_media();
             g.set_has_media(true);
             g.set_queue_now(now as i32);
             if changed {
@@ -1074,14 +1124,14 @@ fn refresh_now(ui: &AppWindow) {
 
 fn rebuild_queue_model(ui: &AppWindow) {
     let (model, now, divider) = with(|s| {
-        let mut items: Vec<TrackItem> = s.queue.iter().map(|q| track_item(&q.track)).collect();
+        let mut items: Vec<TrackItem> = s.q.items.iter().map(|q| track_item(&q.track)).collect();
         // Separator above the first autoplay song that follows the user's own queue.
-        let divider = (1..s.queue.len()).find(|&i| s.queue[i].auto && !s.queue[i - 1].auto);
+        let divider = s.q.divider();
         if let Some(i) = divider {
             items[i].divider = true;
         }
-        let thumbs = s.queue.iter().map(|q| q.track.thumbs.clone()).collect();
-        (set_list(s, LIST_QUEUE, items, thumbs, true), s.now, divider)
+        let thumbs = s.q.items.iter().map(|q| q.track.thumbs.clone()).collect();
+        (set_list(s, LIST_QUEUE, items, thumbs, true), s.q.now, divider)
     });
     let g = ui.global::<AppState>();
     g.set_queue_divider(divider.map(|d| d as i32).unwrap_or(-1));
@@ -1109,26 +1159,16 @@ fn jump(ui: &AppWindow, idx: usize) {
     refresh_now(ui);
 }
 
-fn new_items(s: &mut State, tracks: Vec<Track>) -> Vec<QItem> {
-    tracks
-        .into_iter()
-        .map(|track| {
-            s.next_uid += 1;
-            QItem { uid: s.next_uid, track, auto: false }
-        })
-        .collect()
-}
-
 /// Reset the queue to `tracks` and play the first one.
 fn play_tracks(ui: &AppWindow, tracks: Vec<Track>) {
     if tracks.is_empty() {
         return;
     }
     with(|s| {
-        s.queue = new_items(s, tracks);
-        s.now = None;
+        s.q.replace(tracks);
         s.entries.clear();
         s.radio_seed = None;
+        s.radio_wait = false;
     });
     rebuild_queue_model(ui);
     jump(ui, 0);
@@ -1142,22 +1182,11 @@ fn enqueue(ui: &AppWindow, tracks: Vec<Track>, next: bool) {
     }
     let n = tracks.len();
     let first = tracks[0].title.clone();
-    let idle = with(|s| s.now.is_none() || s.queue.is_empty());
-    if idle {
+    if with(|s| s.q.current().is_none()) {
         play_tracks(ui, tracks);
         return;
     }
-    with(|s| {
-        let items = new_items(s, tracks);
-        let after = s.now.map(|i| i + 1).unwrap_or(0);
-        // "Add to queue" goes after the user's songs but before the autoplay ones.
-        let at = if next {
-            after
-        } else {
-            (after..s.queue.len()).find(|&i| s.queue[i].auto).unwrap_or(s.queue.len())
-        };
-        s.queue.splice(at..at, items);
-    });
+    with(|s| s.q.insert(tracks, next));
     queue_changed(ui);
     let what = if n == 1 { format!("「{first}」") } else { tr!("{n} 曲", "{n} songs", "{n} أغنية", "{n} kantoj") };
     show_toast(ui, if next { tr!("{what}を次に再生します", "{what} will play next", "سيُشغَّل {what} تاليًا", "{what} ludiĝos poste") } else { tr!("{what}を再生キューに追加しました", "Added {what} to the queue", "أُضيف {what} إلى قائمة الانتظار", "{what} aldonita al la vico") });
@@ -1168,82 +1197,51 @@ fn stop_playback(ui: &AppWindow) {
         if let Some(m) = &s.mpv {
             let _ = m.command(&["stop"]);
         }
-        s.queue.clear();
-        s.now = None;
+        s.q.clear();
         s.entries.clear();
         s.waiting = None;
+        s.retried = None;
+        // Similar songs still on their way must not refill the emptied queue.
+        s.radio_seed = None;
+        s.radio_wait = false;
     });
+    // "Until the end of this song" has no song left to wait for.
+    if with(|s| s.sleep_track) {
+        set_sleep(ui, 0, false);
+    }
     rebuild_queue_model(ui);
     refresh_now(ui);
 }
 
 fn queue_move(ui: &AppWindow, from: usize, to: usize) {
-    with(|s| {
-        if from >= s.queue.len() || to >= s.queue.len() || from == to {
-            return;
-        }
-        let cur = s.now.map(|i| s.queue[i].uid);
-        let item = s.queue.remove(from);
-        s.queue.insert(to, item);
-        s.now = cur.and_then(|u| s.queue.iter().position(|q| q.uid == u));
-    });
-    queue_changed(ui);
+    if with(|s| s.q.move_item(from, to)) {
+        queue_changed(ui);
+    }
 }
 
 fn queue_remove(ui: &AppWindow, i: usize) {
-    let (removed_current, empty) = with(|s| {
-        if i >= s.queue.len() {
-            return (false, false);
+    let Some(removed_current) = with(|s| s.q.remove(i)) else { return };
+    match with(|s| s.q.now) {
+        None if with(|s| s.q.is_empty()) => stop_playback(ui),
+        Some(idx) if removed_current => {
+            jump(ui, idx);
+            queue_changed(ui);
         }
-        let cur = s.now.map(|n| s.queue[n].uid);
-        let removed = s.queue.remove(i);
-        let removed_current = cur == Some(removed.uid);
-        if !removed_current {
-            s.now = cur.and_then(|u| s.queue.iter().position(|q| q.uid == u));
-        }
-        (removed_current, s.queue.is_empty())
-    });
-    if empty {
-        stop_playback(ui);
-        return;
+        _ => queue_changed(ui),
     }
-    if removed_current {
-        let idx = with(|s| i.min(s.queue.len() - 1));
-        with(|s| s.entries.clear());
-        jump(ui, idx);
-    }
-    queue_changed(ui);
 }
 
 fn queue_shuffle(ui: &AppWindow) {
     with(|s| {
-        let mut q = std::mem::take(&mut s.queue);
-        match s.now {
-            Some(n) if n < q.len() => {
-                let cur = q.remove(n);
-                shuffle(s, &mut q);
-                q.insert(0, cur);
-                s.now = Some(0);
-            }
-            _ => shuffle(s, &mut q),
-        }
-        q.iter_mut().for_each(|x| x.auto = false);
-        s.queue = q;
+        let mut q = std::mem::take(&mut s.q);
+        q.shuffle(|v| shuffle(s, v));
+        s.q = q;
     });
     queue_changed(ui);
 }
 
 fn queue_clear(ui: &AppWindow) {
-    let playing = with(|s| match s.now {
-        Some(n) if n < s.queue.len() => {
-            let cur = s.queue.remove(n);
-            s.queue = vec![cur];
-            s.now = Some(0);
-            true
-        }
-        _ => false,
-    });
-    if playing {
+    if with(|s| s.q.clear_keep_current()) {
         queue_changed(ui);
     } else {
         stop_playback(ui);
@@ -1252,14 +1250,7 @@ fn queue_clear(ui: &AppWindow) {
 
 /// Removes repeated songs, keeping the playing one and otherwise the first occurrence.
 fn queue_dedupe(ui: &AppWindow) {
-    let removed = with(|s| {
-        let cur = s.now.map(|n| (s.queue[n].uid, s.queue[n].track.video_id.clone()));
-        let mut seen: HashSet<String> = cur.iter().map(|c| c.1.clone()).collect();
-        let before = s.queue.len();
-        s.queue.retain(|q| cur.as_ref().is_some_and(|c| c.0 == q.uid) || seen.insert(q.track.video_id.clone()));
-        s.now = cur.and_then(|c| s.queue.iter().position(|q| q.uid == c.0));
-        before - s.queue.len()
-    });
+    let removed = with(|s| s.q.dedupe());
     if removed > 0 {
         queue_changed(ui);
         show_toast(ui, tr!("重複していた {removed} 曲を削除しました", "Removed {removed} duplicate songs", "أُزيلت الأغاني المكررة ({removed})", "Forigis {removed} duoblajn kantojn"));
@@ -1270,7 +1261,7 @@ fn queue_dedupe(ui: &AppWindow) {
 
 fn play_next(ui: &AppWindow) {
     let (next, autoplay_pending) = with(|s| {
-        let pending = s.saved.settings.end_action == 2 && s.radio_seed.is_some() && s.now.is_some_and(|n| n + 1 >= s.queue.len());
+        let pending = s.saved.settings.end_action == 2 && s.radio_seed.is_some() && s.q.at_end();
         (next_index(s), pending)
     });
     match next {
@@ -1286,17 +1277,17 @@ fn mpv_cmd(args: &[&str]) {
     }
 }
 
-fn list_track(list: i32, index: i32) -> Option<Track> {
+fn list_track(s: &State, list: i32, index: i32) -> Option<Track> {
     let i = usize::try_from(index).ok()?;
-    with(|s| match list {
+    match list {
         0 => s.page_tracks.get(i).cloned(),
         1 => s.results.get(i).cloned(),
         LIST_HOME => match s.home.get(i / HOME_STRIDE).and_then(|sh| sh.get(i % HOME_STRIDE)) {
             Some(ytm::HomeItem { target: HomeTarget::Song(t), .. }) => Some(t.clone()),
             _ => None,
         },
-        _ => s.queue.get(i).map(|q| q.track.clone()),
-    })
+        _ => s.q.get(i).map(|q| q.track.clone()),
+    }
 }
 
 // ------------------------------------------------------------------ pages
@@ -1371,6 +1362,7 @@ fn open_playlist(ui: &AppWindow, id: &str, title: &str) {
     g.set_tracks_loading(true);
     let pinned = with(|s| {
         s.page_req += 1;
+        s.page_reloading = false;
         s.page_tracks.clear();
         s.page_orig.clear();
         s.page_editable = false;
@@ -1424,6 +1416,7 @@ fn show_page_tracks(ui: &AppWindow, keep_scroll: bool) {
     g.set_tracks(ModelRc::from(model));
     g.set_tracks_keep_scroll(false);
     g.set_pl_sort(with(|s| s.page_sort));
+    refresh_tracks_now(ui);
 }
 
 fn set_page_sort(ui: &AppWindow, sort: i32) {
@@ -1449,31 +1442,39 @@ fn playlist_move(ui: &AppWindow, from: usize, to: usize) {
         show_toast(ui, tr!("この曲は移動できません", "This song cannot be moved", "لا يمكن نقل هذه الأغنية", "Ĉi tiu kanto ne estas movebla"));
         return;
     }
+    send_playlist_edit(browse_id, vec![ytm::PlaylistEdit::Move { set_id, before }], String::new());
+}
+
+/// Sends an edit of the shown playlist. A reload already on its way was read before this
+/// edit (the API thread works in order) and would undo it on screen: ask again after it.
+fn send_playlist_edit(browse_id: String, edits: Vec<ytm::PlaylistEdit>, done: String) {
     with(|s| {
-        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id, edits: vec![ytm::PlaylistEdit::Move { set_id, before }], done: String::new() });
+        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id: browse_id.clone(), edits, done });
+        if s.page_reloading && s.page_info.id == browse_id {
+            s.page_req += 1;
+            let _ = s.api.send(ApiCmd::LoadPlaylist { req: s.page_req, browse_id });
+        }
     });
 }
 
-/// Removes the song at `index` (display order) from the shown own playlist.
-fn playlist_remove(ui: &AppWindow, index: usize) {
-    let edit = with(|s| {
-        if !s.page_editable {
-            return None;
-        }
-        let t = s.page_tracks.get(index)?.clone();
-        if t.set_id.is_empty() {
+/// Removes one entry (by its entry id, so only that one of repeated songs) from the shown
+/// own playlist.
+fn playlist_remove(ui: &AppWindow, t: &Track) {
+    let browse_id = with(|s| {
+        if !s.page_editable || t.set_id.is_empty() || !s.page_orig.iter().any(|x| x.set_id == t.set_id) {
             return None;
         }
         s.page_orig.retain(|x| x.set_id != t.set_id);
-        Some((s.page_info.id.clone(), t))
+        Some(s.page_info.id.clone())
     });
-    let Some((browse_id, t)) = edit else { return };
+    let Some(browse_id) = browse_id else {
+        show_toast(ui, tr!("この曲は削除できません", "This song cannot be removed", "لا يمكن إزالة هذه الأغنية", "Ĉi tiu kanto ne estas forigebla"));
+        return;
+    };
     show_page_tracks(ui, true);
     let done = tr!("「{}」をプレイリストから削除しました", "Removed \"{}\" from the playlist", "أُزيلت «{}» من قائمة التشغيل", "Forigis „{}“ el la ludlisto", t.title);
-    with(|s| {
-        let edits = vec![ytm::PlaylistEdit::Remove { video_id: t.video_id.clone(), set_id: t.set_id.clone() }];
-        let _ = s.api.send(ApiCmd::PlaylistEdit { browse_id, edits, done });
-    });
+    let edits = vec![ytm::PlaylistEdit::Remove { video_id: t.video_id.clone(), set_id: t.set_id.clone() }];
+    send_playlist_edit(browse_id, edits, done);
 }
 
 /// Opens the "add to playlist" picker for a song.
@@ -1511,6 +1512,7 @@ fn reload_page(browse_id: &str) {
     with(|s| {
         if s.page_info.id == browse_id {
             s.page_req += 1;
+            s.page_reloading = true;
             let _ = s.api.send(ApiCmd::LoadPlaylist { req: s.page_req, browse_id: browse_id.to_string() });
         }
     });
@@ -1603,6 +1605,17 @@ fn check_for_update(ui: &AppWindow) {
     });
 }
 
+/// "Windows x86_64", "macOS aarch64", "Linux x86_64", …
+fn platform_name() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    };
+    format!("{os} {}", std::env::consts::ARCH)
+}
+
 fn open_url(url: &str) -> std::io::Result<std::process::Child> {
     #[cfg(windows)]
     {
@@ -1617,6 +1630,86 @@ fn open_url(url: &str) -> std::io::Result<std::process::Child> {
     {
         std::process::Command::new("xdg-open").arg(url).spawn()
     }
+}
+
+// ------------------------------------------------------------------ sleep timer
+
+thread_local! {
+    static SLEEP_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Minutes for the sleep timer menu rows; row 6 is "until the end of this song".
+const SLEEP_MINUTES: [u64; 6] = [0, 15, 30, 45, 60, 120];
+const SLEEP_TRACK: usize = 6;
+
+/// Sets the sleep timer from a menu row (0 = off).
+fn set_sleep(ui: &AppWindow, choice: usize, announce: bool) {
+    let g = ui.global::<AppState>();
+    let has_song = with(|s| s.q.current().is_some());
+    let choice = if choice == SLEEP_TRACK && !has_song {
+        show_toast(ui, tr!("再生中の曲がありません", "Nothing is playing", "لا يوجد ما يُشغَّل", "Nenio ludas"));
+        0
+    } else {
+        choice.min(SLEEP_TRACK)
+    };
+    with(|s| {
+        s.sleep_track = choice == SLEEP_TRACK;
+        s.sleep_until = SLEEP_MINUTES
+            .get(choice)
+            .filter(|&&m| m > 0)
+            .map(|&m| Instant::now() + Duration::from_secs(m * 60));
+        sync_next(s);
+    });
+    g.set_sleep_choice(choice as i32);
+    let timed = with(|s| s.sleep_until.is_some());
+    SLEEP_TIMER.with(|t| {
+        if timed {
+            let w = ui.as_weak();
+            t.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+                if let Some(ui) = w.upgrade() {
+                    sleep_tick(&ui);
+                }
+            });
+        } else {
+            t.stop();
+        }
+    });
+    sleep_tick(ui);
+    if announce {
+        match choice {
+            0 => show_toast(ui, tr!("スリープタイマーをオフにしました", "Sleep timer off", "تم إيقاف مؤقت النوم", "Dormtempigilo malŝaltita")),
+            SLEEP_TRACK => show_toast(ui, tr!("この曲が終わったら停止します", "Playback stops when this song ends", "سيتوقف التشغيل عند انتهاء هذه الأغنية", "Ludado haltos kiam ĉi tiu kanto finiĝos")),
+            _ => {
+                let m = SLEEP_MINUTES[choice];
+                show_toast(ui, tr!("{m} 分後に一時停止します", "Pausing in {m} min", "سيتوقف مؤقتًا بعد {m} دقيقة", "Paŭzos post {m} min"));
+            }
+        }
+    }
+}
+
+/// Updates the time left, and pauses when it has run out.
+fn sleep_tick(ui: &AppWindow) {
+    let g = ui.global::<AppState>();
+    let (until, track) = with(|s| (s.sleep_until, s.sleep_track));
+    let text = match until {
+        Some(t) => {
+            let left = t.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                with(|s| s.sleep_until = None);
+                SLEEP_TIMER.with(|t| t.stop());
+                g.set_sleep_choice(0);
+                g.set_sleep_text("".into());
+                mpv_cmd(&["set", "pause", "yes"]);
+                show_toast(ui, tr!("スリープタイマーで一時停止しました", "Paused by the sleep timer", "أُوقِف مؤقتًا بواسطة مؤقت النوم", "Paŭzigita de la dormtempigilo"));
+                return;
+            }
+            // Round up, so "0:00" is never shown while still playing.
+            fmt_time(left.as_secs_f64().ceil()).to_string()
+        }
+        None if track => tr!("曲の終わり", "End of song", "نهاية الأغنية", "Fino de kanto"),
+        None => String::new(),
+    };
+    g.set_sleep_text(text.into());
 }
 
 fn toggle_pip(ui: &AppWindow) {
@@ -1653,12 +1746,8 @@ fn toggle_pip(ui: &AppWindow) {
         }
     };
     let w = ui.as_weak();
-    let cl = close_later.clone();
-    // Back to the full window: the mini player is no longer needed.
-    pip.on_restore(move || {
-        show_main(&w.unwrap());
-        cl();
-    });
+    // Brings the full window back; the mini player stays open (close it with ×).
+    pip.on_restore(move || show_main(&w.unwrap()));
     let cl = close_later.clone();
     pip.on_close_pip(move || cl());
     let pw = pip.as_weak();
@@ -1828,7 +1917,18 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 g.set_home(ModelRc::default());
                 g.set_home_loading(true);
                 g.set_page(0);
-                with(|s| s.history.clear());
+                g.set_menu_open(false);
+                g.set_picker_open(false);
+                g.set_tracks_loading(false);
+                g.set_results_loading(false);
+                // Pages and searches still on their way belong to the previous account.
+                with(|s| {
+                    s.history.clear();
+                    s.page_req += 1;
+                    s.search_req += 1;
+                    s.page_reloading = false;
+                    s.menu_target = None;
+                });
             }
         }
         UiMsg::Busy(b) => g.set_busy(b),
@@ -1900,13 +2000,15 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             } else {
                 format!("{} · {count}", page.subtitle)
             };
+            // A reload of the shown playlist (after an edit) keeps the scroll position.
+            let reload = with(|s| std::mem::replace(&mut s.page_reloading, false));
             let (model, header) = with(|s| {
                 s.page_orig = page.tracks.clone();
                 s.page_editable = page.editable;
                 s.page_tracks = sort_tracks(&s.page_orig, s.page_sort);
                 let items = s.page_tracks.iter().map(track_item).collect();
                 let thumbs = s.page_tracks.iter().map(|t| t.thumbs.clone()).collect();
-                let model = set_list(s, LIST_TRACKS, items, thumbs, false);
+                let model = set_list(s, LIST_TRACKS, items, thumbs, reload);
                 let header = thumb_or_request(s, &page.thumbs, HEADER_THUMB, ThumbTarget::Header { gen: req });
                 // Remember it in "recently played playlists".
                 let thumb = pick_thumb(&page.thumbs, PLAYLIST_THUMB)
@@ -1923,7 +2025,10 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 }
                 (model, header)
             });
+            g.set_tracks_keep_scroll(reload);
             g.set_tracks(ModelRc::from(model));
+            g.set_tracks_keep_scroll(false);
+            refresh_tracks_now(ui);
             g.set_pl_editable(page.editable);
             g.set_pl_sort(with(|s| s.page_sort));
             if !page.editable {
@@ -1941,7 +2046,14 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             refresh_sidebar(ui);
         }
         UiMsg::PageError { req, msg } => {
-            if with(|s| s.page_req == req) {
+            let current = with(|s| {
+                let current = s.page_req == req;
+                if current {
+                    s.page_reloading = false;
+                }
+                current
+            });
+            if current {
                 g.set_tracks_loading(false);
                 show_toast(ui, tr!("読み込みに失敗しました: {msg}", "Could not load: {msg}", "تعذّر التحميل: {msg}", "Ne eblis ŝargi: {msg}"));
             }
@@ -1964,12 +2076,7 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 if s.radio_seed != Some(seed) {
                     return (0, false);
                 }
-                let have: HashSet<String> = s.queue.iter().map(|q| q.track.video_id.clone()).collect();
-                let fresh: Vec<Track> = tracks.into_iter().filter(|t| !have.contains(&t.video_id)).take(AUTOPLAY_ADD).collect();
-                let n = fresh.len();
-                let mut items = new_items(s, fresh);
-                items.iter_mut().for_each(|q| q.auto = true);
-                s.queue.extend(items);
+                let n = s.q.add_auto(tracks, AUTOPLAY_ADD);
                 (n, std::mem::replace(&mut s.radio_wait, false))
             });
             if added > 0 {
@@ -1983,6 +2090,10 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             let is_now = g.get_now_vid() == video_id.as_str();
             with(|s| {
                 s.lyrics_req.remove(&video_id);
+                // Bounded: a long session plays many songs.
+                if s.lyrics.len() > 200 {
+                    s.lyrics.clear();
+                }
                 s.lyrics.insert(video_id, lyrics.clone());
             });
             if is_now {
@@ -2036,6 +2147,9 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         UiMsg::Loudness { video_id, db } => {
             with(|s| {
                 s.loudness_req.remove(&video_id);
+                if s.loudness.len() > 1000 {
+                    s.loudness.clear();
+                }
                 s.loudness.insert(video_id.clone(), db);
                 if current_track(s).is_some_and(|t| t.video_id == video_id) {
                     apply_gain(s);
@@ -2057,79 +2171,40 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         }
         UiMsg::Thumb { target, url, buf } => {
             let img = Image::from_rgba8(buf);
-            let size = match target {
-                ThumbTarget::Playlist { .. } | ThumbTarget::Recent { .. } => PLAYLIST_THUMB,
-                ThumbTarget::Home { .. } => HOME_THUMB,
-                ThumbTarget::Row { .. } => TRACK_THUMB,
-                ThumbTarget::Art { .. } => ART_SIZE,
-                ThumbTarget::Header { .. } => HEADER_THUMB,
-                ThumbTarget::Account { .. } => AVATAR,
-            };
-            with(|s| remember_image(s, cache_key(&url, size), &img));
-            match target {
-                ThumbTarget::Playlist { gen, index } => with(|s| {
-                    if s.lib_gen == gen {
-                        if let Some(mut row) = s.playlists_model.row_data(index) {
-                            row.thumb = img;
-                            s.playlists_model.set_row_data(index, row);
-                        }
-                    }
-                }),
-                ThumbTarget::Recent { gen, index } => with(|s| {
-                    if s.recent_gen == gen {
-                        if let Some(mut row) = s.recent_model.row_data(index) {
-                            row.thumb = img;
-                            s.recent_model.set_row_data(index, row);
-                        }
-                    }
-                }),
-                ThumbTarget::Home { gen, shelf, index } => with(|s| {
-                    if s.home_gen == gen {
-                        if let Some(m) = s.home_models.get(shelf) {
-                            if let Some(mut row) = m.row_data(index) {
-                                row.thumb = img;
-                                m.set_row_data(index, row);
-                            }
-                        }
-                    }
-                }),
-                ThumbTarget::Row { list, gen, index } => with(|s| {
-                    if s.lists[list].gen == gen {
-                        set_row_thumb(s, list, index, img);
-                    }
-                }),
-                ThumbTarget::Art { token } => {
-                    if with(|s| s.art_token == token) {
-                        g.set_now_art(img);
-                    }
-                }
-                ThumbTarget::Header { gen } => {
-                    if with(|s| s.page_req == gen) {
-                        g.set_pl_thumb(img);
-                    }
-                }
-                ThumbTarget::Account { gen, index } => {
-                    let active = with(|s| {
-                        if s.accounts_gen != gen {
-                            return false;
-                        }
-                        let Some(mut row) = s.accounts_model.row_data(index) else { return false };
-                        row.photo = img.clone();
-                        let active = row.active;
-                        s.accounts_model.set_row_data(index, row);
-                        active
-                    });
-                    if active {
-                        g.set_account_photo(img);
-                    }
-                }
+            let key = cache_key(&url, thumb_size(&target));
+            let targets = with(|s| {
+                remember_image(s, key.clone(), &img);
+                s.thumb_wait.remove(&key).unwrap_or_else(|| vec![target])
+            });
+            for t in targets {
+                apply_thumb(ui, t, img.clone());
             }
         }
-        UiMsg::ThumbSkipped(target) => {
-            if let ThumbTarget::Row { list, gen, index } = target {
+        UiMsg::ThumbSkipped { target, url, size, failed } => {
+            let key = cache_key(&url, size);
+            let others = with(|s| {
+                let waiting = s.thumb_wait.remove(&key).unwrap_or_default();
+                // Rows ask again when they are scrolled to.
+                for t in waiting.iter().chain([&target]) {
+                    if let ThumbTarget::Row { list, gen, index } = *t {
+                        if s.lists[list].gen == gen {
+                            s.lists[list].requested.remove(&index);
+                        }
+                    }
+                }
+                waiting
+            });
+            // Skipped only because the first row asking for it scrolled away: the other
+            // places still want it (a failed download is not retried right away).
+            if !failed {
                 with(|s| {
-                    if s.lists[list].gen == gen {
-                        s.lists[list].requested.remove(&index);
+                    for t in others.into_iter().filter(|t| *t != target) {
+                        if let ThumbTarget::Row { list, gen, index } = t {
+                            if s.lists[list].gen != gen || !s.lists[list].requested.insert(index) {
+                                continue;
+                            }
+                        }
+                        request_image(s, url.clone(), size, t);
                     }
                 });
             }
@@ -2139,8 +2214,8 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
                 s.pending.remove(&(video_id.clone(), q));
                 let waiting_idx = s
                     .waiting
-                    .and_then(|u| s.queue.iter().position(|x| x.uid == u))
-                    .filter(|&i| s.queue[i].track.video_id == video_id);
+                    .and_then(|u| s.q.index_of(u))
+                    .filter(|&i| s.q.items[i].track.video_id == video_id);
                 match result {
                     Ok(st) => {
                         if s.streams.len() > 500 {
@@ -2168,6 +2243,69 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             }
         }
         UiMsg::Mpv(m) => handle_mpv(ui, m),
+    }
+}
+
+/// Shows a loaded picture in the place it was requested for (if that is still shown).
+fn apply_thumb(ui: &AppWindow, target: ThumbTarget, img: Image) {
+    let g = ui.global::<AppState>();
+    match target {
+        ThumbTarget::Playlist { gen, index } => with(|s| {
+            if s.lib_gen == gen {
+                if let Some(mut row) = s.playlists_model.row_data(index) {
+                    row.thumb = img;
+                    s.playlists_model.set_row_data(index, row);
+                }
+            }
+        }),
+        ThumbTarget::Recent { gen, index } => with(|s| {
+            if s.recent_gen == gen {
+                if let Some(mut row) = s.recent_model.row_data(index) {
+                    row.thumb = img;
+                    s.recent_model.set_row_data(index, row);
+                }
+            }
+        }),
+        ThumbTarget::Home { gen, shelf, index } => with(|s| {
+            if s.home_gen == gen {
+                if let Some(m) = s.home_models.get(shelf) {
+                    if let Some(mut row) = m.row_data(index) {
+                        row.thumb = img;
+                        m.set_row_data(index, row);
+                    }
+                }
+            }
+        }),
+        ThumbTarget::Row { list, gen, index } => with(|s| {
+            if s.lists[list].gen == gen {
+                set_row_thumb(s, list, index, img);
+            }
+        }),
+        ThumbTarget::Art { token } => {
+            if with(|s| s.art_token == token) {
+                g.set_now_art(img);
+            }
+        }
+        ThumbTarget::Header { gen } => {
+            if with(|s| s.page_req == gen) {
+                g.set_pl_thumb(img);
+            }
+        }
+        ThumbTarget::Account { gen, index } => {
+            let active = with(|s| {
+                if s.accounts_gen != gen {
+                    return false;
+                }
+                let Some(mut row) = s.accounts_model.row_data(index) else { return false };
+                row.photo = img.clone();
+                let active = row.active;
+                s.accounts_model.set_row_data(index, row);
+                active
+            });
+            if active {
+                g.set_account_photo(img);
+            }
+        }
     }
 }
 
@@ -2254,8 +2392,8 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
                     }
                 }
                 s.entries.drain(..p);
-                let Some(idx) = s.queue.iter().position(|q| q.uid == uid) else { return false };
-                s.now = Some(idx);
+                let Some(idx) = s.q.index_of(uid) else { return false };
+                s.q.now = Some(idx);
                 s.retried = None;
                 request_loudness(s, Some(idx));
                 apply_gain(s);
@@ -2276,8 +2414,7 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
             let (alone, now, retry) = with(|s| {
                 let alone = s.entries.len() <= 1 && s.waiting.is_none();
                 let mut retry = false;
-                if let Some(n) = s.now {
-                    let q = &s.queue[n];
+                if let Some(q) = s.q.current() {
                     if reason == 4 && s.retried != Some(q.uid) {
                         // The stream URL may have expired: resolve again once.
                         let key = (q.track.video_id.clone(), quality(s));
@@ -2286,9 +2423,22 @@ fn handle_mpv(ui: &AppWindow, m: MpvMsg) {
                         retry = true;
                     }
                 }
-                (alone, s.now, retry)
+                (alone, s.q.now, retry)
             });
             let Some(now) = now.filter(|_| alone) else { return };
+            if reason == 0 && with(|s| s.sleep_track) {
+                // Sleep timer "until the end of this song": stop here, with the next song
+                // ready to start from the play button.
+                with(|s| {
+                    if let Some(n) = next_index(s) {
+                        s.q.now = Some(n);
+                    }
+                });
+                set_sleep(ui, 0, false);
+                refresh_now(ui);
+                show_toast(ui, tr!("スリープタイマーで停止しました", "Stopped by the sleep timer", "أُوقِف بواسطة مؤقت النوم", "Haltigita de la dormtempigilo"));
+                return;
+            }
             if retry {
                 jump(ui, now);
             } else {
@@ -2607,6 +2757,7 @@ fn main() {
             save_scheduled: false,
             images: HashMap::new(),
             image_order: VecDeque::new(),
+            thumb_wait: HashMap::new(),
             playlists_model: Rc::new(VecModel::default()),
             lib_gen: 0,
             recent_model: Rc::new(VecModel::default()),
@@ -2623,11 +2774,12 @@ fn main() {
             add_vid: String::new(),
             add_options: Vec::new(),
             page_req: 0,
+            page_reloading: false,
+            menu_target: None,
             results: Vec::new(),
             search_req: 0,
-            queue: Vec::new(),
-            now: None,
-            next_uid: 0,
+            q: PlayQueue::default(),
+            shown_uid: None,
             entries: Vec::new(),
             waiting: None,
             retried: None,
@@ -2653,6 +2805,8 @@ fn main() {
             art_token: 0,
             presence: presence::Presence::spawn(),
             pip: None,
+            sleep_until: None,
+            sleep_track: false,
             accounts_model: Rc::new(VecModel::default()),
             accounts_gen: 0,
             toast_token: 0,
@@ -2765,6 +2919,9 @@ fn main() {
             }
             t
         });
+        if tracks.is_empty() && ui.global::<AppState>().get_tracks_loading() {
+            show_toast(&ui, tr!("読み込み中です", "Still loading", "جارٍ التحميل", "Ankoraŭ ŝarĝiĝas"));
+        }
         play_tracks(&ui, tracks);
     });
 
@@ -2782,14 +2939,27 @@ fn main() {
         show_toast(&ui, if pinned { tr!("ピン留めしました", "Pinned", "تم التثبيت", "Fiksita") } else { tr!("ピン留めを解除しました", "Unpinned", "أُلغي التثبيت", "Malfiksita") });
     });
 
+    g.on_menu_opened(move |kind, list, index| {
+        with(|s| {
+            s.menu_target = None;
+            if kind != 0 {
+                return;
+            }
+            let list = if list == LIST_NOW { LIST_QUEUE as i32 } else { list };
+            let Some(track) = list_track(s, list, index) else { return };
+            let uid = if list == LIST_QUEUE as i32 { s.q.uid_at(index as usize) } else { None };
+            s.menu_target = Some(MenuTarget { list, track, uid });
+        });
+    });
+
     let w = ui.as_weak();
-    g.on_menu_action(move |kind, list, index, action| {
+    g.on_menu_action(move |kind, _list, _index, action| {
         let ui = w.unwrap();
         let g = ui.global::<AppState>();
         match kind {
             0 => {
-                let list = if list == LIST_NOW { LIST_QUEUE as i32 } else { list };
-                let Some(t) = list_track(list, index) else { return };
+                // The song the menu was opened for, even if its list changed meanwhile.
+                let Some(MenuTarget { list, track: t, uid }) = with(|s| s.menu_target.take()) else { return };
                 match action {
                     0 => enqueue(&ui, vec![t], true),
                     1 => enqueue(&ui, vec![t], false),
@@ -2806,13 +2976,23 @@ fn main() {
                         g.set_info_open(true);
                     }
                     4 => open_add_picker(&ui, &t),
-                    5 if list == LIST_QUEUE as i32 => queue_remove(&ui, index as usize),
-                    5 if list == LIST_TRACKS as i32 => playlist_remove(&ui, index as usize),
+                    5 if list == LIST_QUEUE as i32 => {
+                        if let Some(i) = uid.and_then(|u| with(|s| s.q.index_of(u))) {
+                            queue_remove(&ui, i);
+                        }
+                    }
+                    5 if list == LIST_TRACKS as i32 => playlist_remove(&ui, &t),
                     _ => {}
                 }
             }
             1 => {
                 let mut tracks = with(|s| s.page_tracks.clone());
+                if tracks.is_empty() && action <= 2 {
+                    if g.get_tracks_loading() {
+                        show_toast(&ui, tr!("読み込み中です", "Still loading", "جارٍ التحميل", "Ankoraŭ ŝarĝiĝas"));
+                    }
+                    return;
+                }
                 match action {
                     0 => enqueue(&ui, tracks, true),
                     1 => enqueue(&ui, tracks, false),
@@ -2838,6 +3018,7 @@ fn main() {
                 _ => g.invoke_go(4),
             },
             3 => set_device(&ui, action as usize),
+            4 => set_sleep(&ui, action.max(0) as usize, true),
             _ => {}
         }
     });
@@ -2876,7 +3057,7 @@ fn main() {
 
     let w = ui.as_weak();
     g.on_toggle_pause(move || {
-        let (stopped, now) = with(|s| (s.idle && s.entries.is_empty() && s.waiting.is_none(), s.now));
+        let (stopped, now) = with(|s| (s.idle && s.entries.is_empty() && s.waiting.is_none(), s.q.now));
         match now {
             Some(n) if stopped => jump(&w.unwrap(), n),
             _ => mpv_cmd(&["cycle", "pause"]),
@@ -2888,7 +3069,7 @@ fn main() {
 
     let w = ui.as_weak();
     g.on_prev(move || {
-        let (now, t) = with(|s| (s.now, s.position));
+        let (now, t) = with(|s| (s.q.now, s.position));
         match now {
             Some(n) if t <= 3.0 && n > 0 => jump(&w.unwrap(), n - 1),
             _ => mpv_cmd(&["seek", "0", "absolute"]),
@@ -3094,6 +3275,14 @@ fn main() {
         if url.is_empty() {
             return;
         }
+        if open_url(&url).is_err() {
+            show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}", "يُرجى فتحه في متصفح: {url}", "Bonvolu malfermi ĝin en retumilo: {url}"));
+        }
+    });
+    let w = ui.as_weak();
+    g.on_open_about_link(move |which| {
+        let repo = env!("CARGO_PKG_REPOSITORY");
+        let url = if which == 1 { format!("{repo}/blob/main/THIRD-PARTY-NOTICES.md") } else { repo.to_string() };
         if open_url(&url).is_err() {
             show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}", "يُرجى فتحه في متصفح: {url}", "Bonvolu malfermi ĝin en retumilo: {url}"));
         }

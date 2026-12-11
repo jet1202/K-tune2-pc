@@ -421,3 +421,48 @@ msgstr "Nuna versio: {}"
 
 msgid "K-tune ミニプレイヤー"
 msgstr "K-tune-miniludilo"
+
+msgid "このアプリについて"
+msgstr "Pri la aplikaĵo"
+
+msgid "YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。"
+msgstr "Neoficiala labortabla kliento por YouTube Music. Ne rilata al YouTube aŭ Google."
+
+msgid "バージョン"
+msgstr "Versio"
+
+msgid "動作環境"
+msgstr "Platformo"
+
+msgid "ライセンス"
+msgstr "Permesilo"
+
+msgid "サードパーティのライセンス"
+msgstr "Permesiloj de triaj partioj"
+
+msgid "オフ"
+msgstr "Malŝaltita"
+
+msgid "15 分"
+msgstr "15 min"
+
+msgid "30 分"
+msgstr "30 min"
+
+msgid "45 分"
+msgstr "45 min"
+
+msgid "1 時間"
+msgstr "1 horo"
+
+msgid "2 時間"
+msgstr "2 horoj"
+
+msgid "この曲の終わりまで"
+msgstr "Ĝis la fino de ĉi tiu kanto"
+
+msgid "スリープタイマー"
+msgstr "Dormtempigilo"
+
+msgid "スリープタイマー: {}"
+msgstr "Dormtempigilo: {}"

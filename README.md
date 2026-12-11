@@ -62,6 +62,13 @@ cargo run --release
 配布するときは `k-tune.exe` と同じ場所に `lib/`（`libmpv-2.dll` と `yt-dlp/`）を置きます。
 探索順は、exe と同じ場所 → `exe/lib` →（デバッグビルドのみ）リポジトリの `lib/` → OS の既定パスです。
 
+Windows の zip とインストーラー（MSI）は次のスクリプトで `target/windows/` に作れます（MSI には WiX Toolset 5 が必要：`dotnet tool install --global wix --version 5.0.2`）。
+
+```powershell
+cargo build --release
+powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
+```
+
 ## ログイン
 
 1. **ブラウザでログイン**（おすすめ）：K-tune 専用の使い捨てプロフィールで Chrome / Edge / Brave（Linux は Chrome / Chromium など）を開きます。いつも通り Google アカウントでログインすると、ログイン中のブラウザには接続しません（Google が自動操作と判定してログインを拒否するため）。YouTube Music の画面になったらブラウザを閉じ、同じプロフィールをヘッドレスで開き直して DevTools プロトコルで youtube.com の Cookie だけを取り込み、プロフィールを削除します。普段のブラウザには影響しません。
@@ -126,7 +133,7 @@ $env:KTUNE_DEMO=1; cargo run    # デバッグビルド限定：ログインを�
 
 [Releases](https://github.com/virtual-ict-lab/K-tune2-pc/releases) から取得します。インストール手順は各リリースに書いてあります。
 
-- Windows (x64): `K-tune-<version>-windows-x64.zip` を展開して `k-tune.exe` を実行。libmpv と yt-dlp は同梱、Deno は別途インストール（`winget install DenoLand.Deno`）
+- Windows (x64): インストーラー `K-tune-<version>-windows-x64.msi`（ユーザー単位・管理者権限不要・スタートメニューに登録）か、ポータブル版 `K-tune-<version>-windows-x64.zip`（展開して `k-tune.exe` を実行）。libmpv と yt-dlp は同梱、Deno は別途インストール（`winget install DenoLand.Deno`）
 - macOS 12 以降: `K-tune-<version>-macos-arm64.dmg`（Apple シリコン）/ `-x86_64.dmg`（Intel）。libmpv・yt-dlp・Deno を同梱。署名・公証していないため、初回に `xattr -dr com.apple.quarantine /Applications/K-tune.app` が必要
 - Linux (x86_64): `K-tune-<version>-linux-x86_64.tar.gz`。yt-dlp は同梱、libmpv（`libmpv.so.2`）と Deno は別途インストール
 
