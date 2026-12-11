@@ -122,10 +122,19 @@ cargo test -- --ignored         # 実ネットワークを使うテスト（検�
 $env:KTUNE_DEMO=1; cargo run    # デバッグビルド限定：ログインを飛ばし、公開プレイリストで UI と再生を確認
 ```
 
-## ダウンロード（Windows）
+## ダウンロード
 
-[Releases](https://github.com/virtual-ict-lab/K-tune2-pc/releases) から `K-tune-<version>-windows-x64.zip` を取得して展開し、`k-tune.exe` を実行します。
-libmpv と yt-dlp は同梱しています。Deno だけは別途インストールしてください（`winget install DenoLand.Deno`）。
+[Releases](https://github.com/virtual-ict-lab/K-tune2-pc/releases) から取得します。インストール手順は各リリースに書いてあります。
+
+- Windows (x64): `K-tune-<version>-windows-x64.zip` を展開して `k-tune.exe` を実行。libmpv と yt-dlp は同梱、Deno は別途インストール（`winget install DenoLand.Deno`）
+- macOS 12 以降: `K-tune-<version>-macos-arm64.dmg`（Apple シリコン）/ `-x86_64.dmg`（Intel）。libmpv・yt-dlp・Deno を同梱。署名・公証していないため、初回に `xattr -dr com.apple.quarantine /Applications/K-tune.app` が必要
+- Linux (x86_64): `K-tune-<version>-linux-x86_64.tar.gz`。yt-dlp は同梱、libmpv（`libmpv.so.2`）と Deno は別途インストール
+
+## リリースの作り方
+
+作業は `main` 以外のブランチで行い、`main` へのプルリクエストでビルドを確認してからマージします。
+`main` にマージすると GitHub Actions（`.github/workflows/release.yml`）が 3 つの OS 向けにビルドし、`Cargo.toml` の version で `v<version>` のリリースを公開します。
+同じ version のリリースがすでにあるときはビルドだけで、公開はしません。リリースノートは `release-notes/v<version>.md` に書きます（[release-notes/README.md](release-notes/README.md)）。
 
 ## ライセンス
 

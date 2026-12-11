@@ -1,0 +1,231 @@
+name: Build and release
+
+# Builds K-tune for Windows (x64), macOS (Apple silicon / Intel) and Linux (x86_64).
+#   - pull request to main / manual run: build only, packages kept as workflow artifacts
+#   - push to main (a merged branch): build, then publish the GitHub release
+#     v<version in Cargo.toml>. If that release already exists, nothing is published,
+#     so bump the version in Cargo.toml to release.
+# Release notes: release-notes/v<version>.md if it exists, otherwise generated from the
+# commits; .github/release-install.md (installation) is appended.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustc --version
+
+      - name: libmpv and yt-dlp
+        shell: pwsh
+        run: ./scripts/setup-windows.ps1
+
+      - name: Tests
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $out = "target/windows"
+          $stage = "$out/K-tune"
+          New-Item -ItemType Directory -Force "$stage/lib" | Out-Null
+          Copy-Item target/release/k-tune.exe, README.md, LICENSE, THIRD-PARTY-NOTICES.md $stage
+          Copy-Item lib/libmpv-2.dll "$stage/lib/"
+          Copy-Item lib/yt-dlp "$stage/lib/yt-dlp" -Recurse
+          $zip = "$out/K-tune-$version-windows-x64.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip
+          (Get-FileHash $zip -Algorithm SHA256).Hash
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K-tune-windows-x64
+          path: target/windows/*.zip
+          if-no-files-found: error
+
+  linux:
+    # The oldest supported runner, so the binary runs on older glibc versions.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+              libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxcb1-dev libgl1-mesa-dev
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustc --version
+
+      - name: Tests
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        run: bash scripts/package-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K-tune-linux-x86_64
+          path: target/linux/*.tar.gz
+          if-no-files-found: error
+
+  macos:
+    # Not signed with a Developer ID and not notarized: see scripts/build-macos.sh.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest # Apple silicon
+            arch: arm64
+            conda: osx-arm64
+            min_macos: "12.0" # conda-forge ffmpeg (OpenVINO), bundled Deno
+          - runner: macos-15-intel
+            arch: x86_64
+            conda: osx-64
+            min_macos: "12.0" # bundled Deno
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Homebrew packages
+        run: brew install dylibbundler librsvg
+
+      # Homebrew builds for the runner's macOS (15 / 26); conda-forge for 10.13 / 11.0.
+      # conda-forge's own libmpv is built without mpv's macOS code (osdep/utils-mac.c), so
+      # its CoreAudio device functions call missing symbols and abort. libmpv is built here
+      # from the same mpv release against conda-forge's dependencies.
+      - name: libmpv (mpv source, conda-forge dependencies)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.min_macos }}
+        run: |
+          P="$RUNNER_TEMP/mpv"
+          curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$P" -c conda-forge mpv meson ninja pkg-config expat zlib libiconv
+          V=$(ls "$P/conda-meta" | sed -n 's/^mpv-\([0-9.]*\)-.*/\1/p' | head -1)
+          echo "mpv $V"
+          curl -fsSL "https://github.com/mpv-player/mpv/archive/refs/tags/v$V.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/mpv-$V"
+          export PATH="$P/bin:$PATH" PKG_CONFIG_PATH="$P/lib/pkgconfig"
+          # conda's iconv.h renames iconv_open to libiconv_open, which ends up looked up at
+          # run time: use the system's iconv instead. Foundation for NSNotificationCenter.
+          rm -f "$P/include/iconv.h" "$P/include/localcharset.h" "$P/include/libcharset.h"
+          export LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib -framework Foundation"
+          # The CoreAudio output needs osdep/utils-mac.c, which mpv only builds with cocoa;
+          # cocoa needs Swift (and is not used: K-tune plays audio only), so add the file.
+          grep -q "'audio/out/ao_coreaudio_utils.c')" meson.build
+          sed -i '' "s|'audio/out/ao_coreaudio_utils.c')|'audio/out/ao_coreaudio_utils.c', 'osdep/utils-mac.c')|" meson.build
+          meson setup build --buildtype=release -Dlibmpv=true -Dcplayer=false \
+              -Dcocoa=disabled -Dcoreaudio=enabled -Dswift-build=disabled -Dmanpage-build=disabled
+          ninja -C build
+          if nm -m build/libmpv.2.dylib | grep "dynamically looked up"; then
+              echo "error: libmpv has unresolved symbols (above)" >&2
+              exit 1
+          fi
+          rm -f "$P"/lib/libmpv*.dylib
+          cp build/libmpv.2.dylib "$P/lib/"
+          echo "MPV_PREFIX=$P" >> "$GITHUB_ENV"
+
+      - name: Rust
+        run: |
+          rustup update stable
+          rustup default stable
+          rustc --version
+
+      - name: Tests
+        run: cargo test
+
+      - name: Build K-tune.app and the dmg
+        run: bash scripts/build-macos.sh
+        env:
+          MIN_MACOS: ${{ matrix.min_macos }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K-tune-macos-${{ matrix.arch }}
+          path: |
+            target/macos/*.dmg
+            target/macos/*.app.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Release v$VERSION already exists; bump the version in Cargo.toml to publish a new one."
+          else
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.v.outputs.exists == 'false'
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        if: steps.v.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          ls -l dist
+          (cd dist && sha256sum *) > SHA256SUMS.txt
+          NOTES="release-notes/v$VERSION.md"
+          if [ -f "$NOTES" ]; then
+              cp "$NOTES" notes.md
+              GENERATE=()
+          else
+              : > notes.md
+              GENERATE=(--generate-notes)
+          fi
+          sed "s/{version}/$VERSION/g" .github/release-install.md >> notes.md
+          PRE=()
+          case "$VERSION" in *-*) PRE=(--prerelease) ;; esac
+          gh release create "v$VERSION" dist/* SHA256SUMS.txt \
+              --target "$GITHUB_SHA" --title "K-tune v$VERSION" --notes-file notes.md \
+              "${GENERATE[@]}" "${PRE[@]}"
