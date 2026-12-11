@@ -12,7 +12,7 @@ use std::time::Duration;
 /// Lazily loaded row lists (thumbnails only for rows near the visible range).
 pub const LISTS: usize = 3;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThumbTarget {
     /// Library playlists.
     Playlist { gen: u64, index: usize },
@@ -67,13 +67,13 @@ impl Pool {
                     if let ThumbTarget::Row { list, gen, index } = job.target {
                         let (first, last) = visible.lock().unwrap()[list];
                         if gen != gens[list].load(Ordering::Relaxed) || index + 20 < first || index > last + 20 {
-                            post(UiMsg::ThumbSkipped(job.target));
+                            post(UiMsg::ThumbSkipped { target: job.target, url: job.url, size: job.size, failed: false });
                             continue;
                         }
                     }
                     match fetch(&agent, &job.url, job.size) {
                         Ok(buf) => post(UiMsg::Thumb { target: job.target, url: job.url, buf }),
-                        Err(_) => post(UiMsg::ThumbSkipped(job.target)),
+                        Err(_) => post(UiMsg::ThumbSkipped { target: job.target, url: job.url, size: job.size, failed: true }),
                     }
                 })
                 .expect("spawn thumb thread");

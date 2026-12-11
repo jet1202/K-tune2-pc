@@ -108,6 +108,9 @@ struct State {
     save_scheduled: bool,
     images: HashMap<String, Image>,
     image_order: VecDeque<String>,
+    /// Images being downloaded and every place waiting for them, so a picture shown in
+    /// several places (repeated songs, queue and playlist) is downloaded once.
+    thumb_wait: HashMap<String, Vec<ThumbTarget>>,
 
     playlists_model: Rc<VecModel<PlaylistItem>>,
     lib_gen: u64,
@@ -259,11 +262,34 @@ fn cache_key(url: &str, size: u32) -> String {
 /// Cached image for `thumbs` at `size`, or request it for `target`.
 fn thumb_or_request(s: &mut State, thumbs: &[Thumb], size: u32, target: ThumbTarget) -> Image {
     let Some(url) = pick_thumb(thumbs, size) else { return Image::default() };
-    if let Some(img) = s.images.get(&cache_key(&url, size)) {
+    request_image(s, url, size, target)
+}
+
+/// Cached image for `url` at `size`, or download it once for every place that asks.
+fn request_image(s: &mut State, url: String, size: u32, target: ThumbTarget) -> Image {
+    let key = cache_key(&url, size);
+    if let Some(img) = s.images.get(&key) {
         return img.clone();
     }
-    s.thumbs.request(url, size, target);
+    match s.thumb_wait.get_mut(&key) {
+        Some(waiting) => waiting.push(target),
+        None => {
+            s.thumb_wait.insert(key, vec![target]);
+            s.thumbs.request(url, size, target);
+        }
+    }
     Image::default()
+}
+
+fn thumb_size(target: &ThumbTarget) -> u32 {
+    match target {
+        ThumbTarget::Playlist { .. } | ThumbTarget::Recent { .. } => PLAYLIST_THUMB,
+        ThumbTarget::Home { .. } => HOME_THUMB,
+        ThumbTarget::Row { .. } => TRACK_THUMB,
+        ThumbTarget::Art { .. } => ART_SIZE,
+        ThumbTarget::Header { .. } => HEADER_THUMB,
+        ThumbTarget::Account { .. } => AVATAR,
+    }
 }
 
 fn remember_image(s: &mut State, key: String, img: &Image) {
@@ -1968,6 +1994,10 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             let is_now = g.get_now_vid() == video_id.as_str();
             with(|s| {
                 s.lyrics_req.remove(&video_id);
+                // Bounded: a long session plays many songs.
+                if s.lyrics.len() > 200 {
+                    s.lyrics.clear();
+                }
                 s.lyrics.insert(video_id, lyrics.clone());
             });
             if is_now {
@@ -2021,6 +2051,9 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         UiMsg::Loudness { video_id, db } => {
             with(|s| {
                 s.loudness_req.remove(&video_id);
+                if s.loudness.len() > 1000 {
+                    s.loudness.clear();
+                }
                 s.loudness.insert(video_id.clone(), db);
                 if current_track(s).is_some_and(|t| t.video_id == video_id) {
                     apply_gain(s);
@@ -2042,79 +2075,40 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
         }
         UiMsg::Thumb { target, url, buf } => {
             let img = Image::from_rgba8(buf);
-            let size = match target {
-                ThumbTarget::Playlist { .. } | ThumbTarget::Recent { .. } => PLAYLIST_THUMB,
-                ThumbTarget::Home { .. } => HOME_THUMB,
-                ThumbTarget::Row { .. } => TRACK_THUMB,
-                ThumbTarget::Art { .. } => ART_SIZE,
-                ThumbTarget::Header { .. } => HEADER_THUMB,
-                ThumbTarget::Account { .. } => AVATAR,
-            };
-            with(|s| remember_image(s, cache_key(&url, size), &img));
-            match target {
-                ThumbTarget::Playlist { gen, index } => with(|s| {
-                    if s.lib_gen == gen {
-                        if let Some(mut row) = s.playlists_model.row_data(index) {
-                            row.thumb = img;
-                            s.playlists_model.set_row_data(index, row);
-                        }
-                    }
-                }),
-                ThumbTarget::Recent { gen, index } => with(|s| {
-                    if s.recent_gen == gen {
-                        if let Some(mut row) = s.recent_model.row_data(index) {
-                            row.thumb = img;
-                            s.recent_model.set_row_data(index, row);
-                        }
-                    }
-                }),
-                ThumbTarget::Home { gen, shelf, index } => with(|s| {
-                    if s.home_gen == gen {
-                        if let Some(m) = s.home_models.get(shelf) {
-                            if let Some(mut row) = m.row_data(index) {
-                                row.thumb = img;
-                                m.set_row_data(index, row);
-                            }
-                        }
-                    }
-                }),
-                ThumbTarget::Row { list, gen, index } => with(|s| {
-                    if s.lists[list].gen == gen {
-                        set_row_thumb(s, list, index, img);
-                    }
-                }),
-                ThumbTarget::Art { token } => {
-                    if with(|s| s.art_token == token) {
-                        g.set_now_art(img);
-                    }
-                }
-                ThumbTarget::Header { gen } => {
-                    if with(|s| s.page_req == gen) {
-                        g.set_pl_thumb(img);
-                    }
-                }
-                ThumbTarget::Account { gen, index } => {
-                    let active = with(|s| {
-                        if s.accounts_gen != gen {
-                            return false;
-                        }
-                        let Some(mut row) = s.accounts_model.row_data(index) else { return false };
-                        row.photo = img.clone();
-                        let active = row.active;
-                        s.accounts_model.set_row_data(index, row);
-                        active
-                    });
-                    if active {
-                        g.set_account_photo(img);
-                    }
-                }
+            let key = cache_key(&url, thumb_size(&target));
+            let targets = with(|s| {
+                remember_image(s, key.clone(), &img);
+                s.thumb_wait.remove(&key).unwrap_or_else(|| vec![target])
+            });
+            for t in targets {
+                apply_thumb(ui, t, img.clone());
             }
         }
-        UiMsg::ThumbSkipped(target) => {
-            if let ThumbTarget::Row { list, gen, index } = target {
+        UiMsg::ThumbSkipped { target, url, size, failed } => {
+            let key = cache_key(&url, size);
+            let others = with(|s| {
+                let waiting = s.thumb_wait.remove(&key).unwrap_or_default();
+                // Rows ask again when they are scrolled to.
+                for t in waiting.iter().chain([&target]) {
+                    if let ThumbTarget::Row { list, gen, index } = *t {
+                        if s.lists[list].gen == gen {
+                            s.lists[list].requested.remove(&index);
+                        }
+                    }
+                }
+                waiting
+            });
+            // Skipped only because the first row asking for it scrolled away: the other
+            // places still want it (a failed download is not retried right away).
+            if !failed {
                 with(|s| {
-                    if s.lists[list].gen == gen {
-                        s.lists[list].requested.remove(&index);
+                    for t in others.into_iter().filter(|t| *t != target) {
+                        if let ThumbTarget::Row { list, gen, index } = t {
+                            if s.lists[list].gen != gen || !s.lists[list].requested.insert(index) {
+                                continue;
+                            }
+                        }
+                        request_image(s, url.clone(), size, t);
                     }
                 });
             }
@@ -2153,6 +2147,69 @@ fn handle(ui: &AppWindow, msg: UiMsg) {
             }
         }
         UiMsg::Mpv(m) => handle_mpv(ui, m),
+    }
+}
+
+/// Shows a loaded picture in the place it was requested for (if that is still shown).
+fn apply_thumb(ui: &AppWindow, target: ThumbTarget, img: Image) {
+    let g = ui.global::<AppState>();
+    match target {
+        ThumbTarget::Playlist { gen, index } => with(|s| {
+            if s.lib_gen == gen {
+                if let Some(mut row) = s.playlists_model.row_data(index) {
+                    row.thumb = img;
+                    s.playlists_model.set_row_data(index, row);
+                }
+            }
+        }),
+        ThumbTarget::Recent { gen, index } => with(|s| {
+            if s.recent_gen == gen {
+                if let Some(mut row) = s.recent_model.row_data(index) {
+                    row.thumb = img;
+                    s.recent_model.set_row_data(index, row);
+                }
+            }
+        }),
+        ThumbTarget::Home { gen, shelf, index } => with(|s| {
+            if s.home_gen == gen {
+                if let Some(m) = s.home_models.get(shelf) {
+                    if let Some(mut row) = m.row_data(index) {
+                        row.thumb = img;
+                        m.set_row_data(index, row);
+                    }
+                }
+            }
+        }),
+        ThumbTarget::Row { list, gen, index } => with(|s| {
+            if s.lists[list].gen == gen {
+                set_row_thumb(s, list, index, img);
+            }
+        }),
+        ThumbTarget::Art { token } => {
+            if with(|s| s.art_token == token) {
+                g.set_now_art(img);
+            }
+        }
+        ThumbTarget::Header { gen } => {
+            if with(|s| s.page_req == gen) {
+                g.set_pl_thumb(img);
+            }
+        }
+        ThumbTarget::Account { gen, index } => {
+            let active = with(|s| {
+                if s.accounts_gen != gen {
+                    return false;
+                }
+                let Some(mut row) = s.accounts_model.row_data(index) else { return false };
+                row.photo = img.clone();
+                let active = row.active;
+                s.accounts_model.set_row_data(index, row);
+                active
+            });
+            if active {
+                g.set_account_photo(img);
+            }
+        }
     }
 }
 
@@ -2591,6 +2648,7 @@ fn main() {
             save_scheduled: false,
             images: HashMap::new(),
             image_order: VecDeque::new(),
+            thumb_wait: HashMap::new(),
             playlists_model: Rc::new(VecModel::default()),
             lib_gen: 0,
             recent_model: Rc::new(VecModel::default()),
