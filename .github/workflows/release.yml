@@ -1,16 +1,15 @@
 name: Build and release
 
 # Builds K-tune for Windows (x64), macOS (Apple silicon / Intel) and Linux (x86_64).
-#   - pull request to main / manual run: build only, packages kept as workflow artifacts
+# Runs only for main: other branches and pull requests are not built.
 #   - push to main (a merged branch): build, then publish the GitHub release
 #     v<version in Cargo.toml>. If that release already exists, nothing is published,
 #     so bump the version in Cargo.toml to release.
+#   - manual run (Actions → Run workflow): build only, packages kept as workflow artifacts
 # Release notes: release-notes/v<version>.md if it exists, otherwise generated from the
 # commits; .github/release-install.md (installation) is appended.
 on:
   push:
-    branches: [main]
-  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -19,7 +18,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   windows:
