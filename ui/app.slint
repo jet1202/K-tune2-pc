@@ -299,6 +299,9 @@ export global AppState {
     callback set-seek(int);
     // new version notice
     in-out property <string> app-version;
+    in-out property <string> app-platform;   // e.g. "Windows x86_64"
+    // 0 = project page, 1 = licence notices
+    callback open-about-link(int);
     in-out property <bool> check-updates: true;
     in-out property <string> update-version;   // "" = none
     in-out property <bool> update-shown;        // the banner (closed with ×)
@@ -1261,6 +1264,30 @@ component SettingsPage inherits Rectangle {
                 title: @tr("× で閉じたときにトレイに格納する");
                 note: @tr("ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。");
                 Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }
+            }
+            Rectangle { height: 8px; }
+            SectionTitle { text: @tr("このアプリについて"); font-size: 15px; color: Theme.accent; }
+            SettingRow {
+                title: "K-tune";
+                note: @tr("YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。");
+            }
+            SettingRow {
+                title: @tr("バージョン");
+                Text { text: AppState.app-version; color: Theme.subtext; vertical-alignment: center; }
+            }
+            SettingRow {
+                title: @tr("動作環境");
+                Text { text: AppState.app-platform; color: Theme.subtext; vertical-alignment: center; }
+            }
+            SettingRow {
+                title: @tr("ライセンス");
+                Text { text: "GPL-3.0"; color: Theme.subtext; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                padding-top: 4px;
+                PillButton { text: "GitHub"; icon: IconKind.open; height: 32px; clicked => { AppState.open-about-link(0); } }
+                PillButton { text: @tr("サードパーティのライセンス"); icon: IconKind.open; height: 32px; clicked => { AppState.open-about-link(1); } }
             }
             Rectangle { height: 24px; }
         }

@@ -421,3 +421,21 @@ msgstr "الإصدار الحالي: {}"
 
 msgid "K-tune ミニプレイヤー"
 msgstr "المشغّل المصغّر لـ K-tune"
+
+msgid "このアプリについて"
+msgstr "حول التطبيق"
+
+msgid "YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。"
+msgstr "عميل سطح مكتب غير رسمي لـ YouTube Music. لا علاقة له بـ YouTube أو Google."
+
+msgid "バージョン"
+msgstr "الإصدار"
+
+msgid "動作環境"
+msgstr "النظام"
+
+msgid "ライセンス"
+msgstr "الترخيص"
+
+msgid "サードパーティのライセンス"
+msgstr "تراخيص الجهات الخارجية"

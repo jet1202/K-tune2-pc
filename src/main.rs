@@ -928,6 +928,7 @@ fn push_settings(ui: &AppWindow) {
     g.set_check_updates(st.check_updates);
     g.set_language_mode(st.language.clamp(0, 4));
     g.set_app_version(update::CURRENT.into());
+    g.set_app_platform(platform_name().into());
     apply_theme(ui);
     g.set_has_tray(cfg!(any(windows, target_os = "macos")));
 }
@@ -1594,6 +1595,17 @@ fn check_for_update(ui: &AppWindow) {
             g.set_update_shown(with(|s| s.saved.settings.dismissed_update != rel.version));
         });
     });
+}
+
+/// "Windows x86_64", "macOS aarch64", "Linux x86_64", …
+fn platform_name() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    };
+    format!("{os} {}", std::env::consts::ARCH)
 }
 
 fn open_url(url: &str) -> std::io::Result<std::process::Child> {
@@ -3163,6 +3175,14 @@ fn main() {
         if url.is_empty() {
             return;
         }
+        if open_url(&url).is_err() {
+            show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}", "يُرجى فتحه في متصفح: {url}", "Bonvolu malfermi ĝin en retumilo: {url}"));
+        }
+    });
+    let w = ui.as_weak();
+    g.on_open_about_link(move |which| {
+        let repo = env!("CARGO_PKG_REPOSITORY");
+        let url = if which == 1 { format!("{repo}/blob/main/THIRD-PARTY-NOTICES.md") } else { repo.to_string() };
         if open_url(&url).is_err() {
             show_toast(&w.unwrap(), tr!("ブラウザで開いてください: {url}", "Please open it in a browser: {url}", "يُرجى فتحه في متصفح: {url}", "Bonvolu malfermi ĝin en retumilo: {url}"));
         }

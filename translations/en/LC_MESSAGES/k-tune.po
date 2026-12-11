@@ -421,3 +421,21 @@ msgstr "Current version: {}"
 
 msgid "K-tune ミニプレイヤー"
 msgstr "K-tune mini player"
+
+msgid "このアプリについて"
+msgstr "About"
+
+msgid "YouTube Music の非公式デスクトップクライアントです。YouTube / Google とは関係ありません。"
+msgstr "An unofficial desktop client for YouTube Music. Not affiliated with YouTube or Google."
+
+msgid "バージョン"
+msgstr "Version"
+
+msgid "動作環境"
+msgstr "Platform"
+
+msgid "ライセンス"
+msgstr "License"
+
+msgid "サードパーティのライセンス"
+msgstr "Third-party licenses"
