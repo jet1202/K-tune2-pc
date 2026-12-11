@@ -132,7 +132,7 @@ $env:KTUNE_DEMO=1; cargo run    # デバッグビルド限定：ログインを�
 
 ## リリースの作り方
 
-作業は `main` 以外のブランチで行い、`main` へのプルリクエストでビルドを確認してからマージします。
+作業は `main` 以外のブランチで行い、`main` にマージします。GitHub Actions は `main` へのマージのときだけ動きます（ほかのブランチやプルリクエストではビルドしません。必要なら Actions の「Run workflow」で手動ビルド）。
 `main` にマージすると GitHub Actions（`.github/workflows/release.yml`）が 3 つの OS 向けにビルドし、`Cargo.toml` の version で `v<version>` のリリースを公開します。
 同じ version のリリースがすでにあるときはビルドだけで、公開はしません。リリースノートは `release-notes/v<version>.md` に書きます（[release-notes/README.md](release-notes/README.md)）。
 
