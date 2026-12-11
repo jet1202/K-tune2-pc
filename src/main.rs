@@ -897,7 +897,6 @@ fn push_settings(ui: &AppWindow) {
     g.set_app_version(update::CURRENT.into());
     apply_theme(ui);
     g.set_has_tray(cfg!(any(windows, target_os = "macos")));
-    g.set_download_dir(worker::download_dir().display().to_string().into());
 }
 
 // ------------------------------------------------------------------ playback
@@ -1696,6 +1695,18 @@ fn toggle_pip(ui: &AppWindow) {
     with(|s| s.pip = Some(pip));
     g.set_pip_open(true);
     sync_outputs(ui);
+}
+
+/// Closing the main window hides it into the tray (Windows) / menu bar (macOS) when that is
+/// on, and otherwise quits.
+fn quit_unless_to_tray() {
+    #[cfg(any(windows, target_os = "macos"))]
+    let to_tray = with(|s| s.saved.settings.close_to_tray) && TRAY.with(|t| t.borrow().is_some());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let to_tray = false;
+    if !to_tray {
+        let _ = slint::quit_event_loop();
+    }
 }
 
 fn close_pip(ui: &AppWindow) {
@@ -3161,15 +3172,33 @@ fn main() {
 
     // The close button hides the window into the tray (Windows) / menu bar (macOS) or quits.
     ui.window().on_close_requested(move || {
-        #[cfg(any(windows, target_os = "macos"))]
-        let to_tray = with(|s| s.saved.settings.close_to_tray) && TRAY.with(|t| t.borrow().is_some());
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let to_tray = false;
-        if !to_tray {
-            let _ = slint::quit_event_loop();
-        }
+        quit_unless_to_tray();
         slint::CloseRequestResponse::HideWindow
     });
+    // Command+W closes the window like the close button. The key goes to the winit window
+    // directly, as no Slint element may have the focus.
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
+        let mut command = false;
+        ui.window().on_winit_window_event(move |win, ev| match ev {
+            winit::event::WindowEvent::ModifiersChanged(m) => {
+                command = m.state().super_key();
+                EventResult::Propagate
+            }
+            winit::event::WindowEvent::KeyboardInput { event, .. }
+                if command
+                    && event.state == winit::event::ElementState::Pressed
+                    && !event.repeat
+                    && matches!(&event.logical_key, winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("w")) =>
+            {
+                quit_unless_to_tray();
+                let _ = win.hide();
+                EventResult::PreventDefault
+            }
+            _ => EventResult::Propagate,
+        });
+    }
 
     let sync_timer = slint::Timer::default();
     let w = ui.as_weak();

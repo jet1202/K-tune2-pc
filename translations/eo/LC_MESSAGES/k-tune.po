@@ -215,9 +215,6 @@ msgstr "Ludado daŭras post fermo de la fenestro. Por eliri, dekstre alklaku la 
 msgid "ダウンロード"
 msgstr "Elŝuti"
 
-msgid "保存先: {}"
-msgstr "Konservata en: {}"
-
 msgid "アカウントの管理"
 msgstr "Administri kontojn"
 
