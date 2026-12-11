@@ -215,9 +215,6 @@ msgstr "Playback continues after the window is closed. To quit, right-click the 
 msgid "ダウンロード"
 msgstr "Download"
 
-msgid "保存先: {}"
-msgstr "Saved to: {}"
-
 msgid "アカウントの管理"
 msgstr "Manage accounts"
 

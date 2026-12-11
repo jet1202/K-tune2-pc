@@ -208,7 +208,6 @@ export global AppState {
     in-out property <int> device-index: 0;
     in-out property <int> end-action: 2;
     in-out property <bool> repeat-one: false;
-    in-out property <string> download-dir;
     in-out property <bool> discord: true;
     in-out property <bool> close-to-tray: true;
     // Windows (notification area) and macOS (menu bar).
@@ -1249,9 +1248,6 @@ component SettingsPage inherits Rectangle {
                 note: @tr("ウィンドウを閉じても再生を続けます。終了するには通知領域のアイコンを右クリック →「終了」。");
                 Switch { checked <=> AppState.close-to-tray; toggled => { AppState.settings-changed(); } }
             }
-            Rectangle { height: 8px; }
-            SectionTitle { text: @tr("ダウンロード"); font-size: 15px; color: Theme.accent; }
-            Text { text: @tr("保存先: {}", AppState.download-dir); color: Theme.subtext; wrap: word-wrap; font-size: 12px; }
             Rectangle { height: 24px; }
         }
     }
