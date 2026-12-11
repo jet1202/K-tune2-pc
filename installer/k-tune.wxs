@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Windows installer (MSI) for K-tune, built with WiX Toolset 5 by scripts/package-windows.ps1.
+  Per-user install into %LOCALAPPDATA%\Programs\K-tune: no administrator rights needed.
+  Settings and logins live in %APPDATA%\K-tune and are not touched by install / uninstall.
+  Keep UpgradeCode unchanged forever: it lets a newer MSI replace an older one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="K-tune"
+           Manufacturer="K-tune"
+           Version="$(Version)"
+           UpgradeCode="C030800E-2456-445F-977B-48A6A4115D89"
+           Scope="perUser"
+           Language="1033"
+           Codepage="65001">
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of K-tune is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="KtuneIcon" SourceFile="$(Assets)\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="KtuneIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/virtual-ict-lab/K-tune2-pc" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/virtual-ict-lab/K-tune2-pc" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="K-tune" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <!-- Everything staged by the packaging script: k-tune.exe, lib\, README, licences. -->
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(Stage)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="KtuneShortcut"
+                Name="K-tune"
+                Description="YouTube Music desktop client"
+                Target="[INSTALLFOLDER]k-tune.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="KtuneIcon" />
+      <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\K-tune\Installer" Name="shortcut"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>
