@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds target/macos/K-tune.app and K-tune-<version>-macos-<arch>.dmg on a Mac.
 #
-#   brew install dylibbundler librsvg
+#   brew install dylibbundler librsvg    # (CI: rsvg-convert from conda-forge, dylibbundler from source)
 #   micromamba create -p ~/mpv-conda -c conda-forge mpv     # libmpv for old macOS versions
 #   MPV_PREFIX=~/mpv-conda bash scripts/build-macos.sh
 #
@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 ARCH=$(uname -m) # arm64 / x86_64
-BREW=$(brew --prefix)
+BREW=$(brew --prefix 2>/dev/null || echo /opt/homebrew)
 MPV_LIB="${MPV_PREFIX:-$BREW}/lib"
 MIN_MACOS="${MIN_MACOS:-11.0}"
 OUT=target/macos

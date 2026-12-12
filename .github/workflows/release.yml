@@ -114,8 +114,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Homebrew packages
-        run: brew install dylibbundler librsvg
+      # Not from Homebrew: it no longer has bottles for Intel Macs, and building them from
+      # source takes hours. rsvg-convert comes from conda-forge, dylibbundler from source.
+      - name: Packaging tools (rsvg-convert, dylibbundler)
+        run: |
+          curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          T="$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$T" -c conda-forge librsvg
+          B="$RUNNER_TEMP/toolbin"
+          mkdir -p "$B"
+          # Only these tools on PATH, not the whole environment (its pkg-config etc.).
+          printf '#!/bin/sh\nexec "%s/bin/rsvg-convert" "$@"\n' "$T" > "$B/rsvg-convert"
+          chmod +x "$B/rsvg-convert"
+          curl -fsSL https://github.com/auriamg/macdylibbundler/archive/refs/tags/1.0.5.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/macdylibbundler-1.0.5"
+          cp "$RUNNER_TEMP/macdylibbundler-1.0.5/dylibbundler" "$B/"
+          echo "$B" >> "$GITHUB_PATH"
+          "$B/rsvg-convert" --version
 
       # Homebrew builds for the runner's macOS (15 / 26); conda-forge for 10.13 / 11.0.
       # conda-forge's own libmpv is built without mpv's macOS code (osdep/utils-mac.c), so
@@ -126,7 +141,6 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.min_macos }}
         run: |
           P="$RUNNER_TEMP/mpv"
-          curl -fsSL "https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest" | tar -xj -C "$RUNNER_TEMP" bin/micromamba
           "$RUNNER_TEMP/bin/micromamba" create -y -q -r "$RUNNER_TEMP/mamba" -p "$P" -c conda-forge mpv meson ninja pkg-config expat zlib libiconv
           V=$(ls "$P/conda-meta" | sed -n 's/^mpv-\([0-9.]*\)-.*/\1/p' | head -1)
           echo "mpv $V"
